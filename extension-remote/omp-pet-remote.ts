@@ -13,6 +13,14 @@ const HEARTBEAT_MS = 5000;
 const REQUEST_TIMEOUT_MS = 1200;
 const TITLE_LIMIT = 80;
 const DETAIL_LIMIT = 220;
+/** Delay before a reaction animation, so the triggering event reaches the runtime first. */
+const REACTION_DELAY_MS = 400;
+/** Turns at least this long get an extra wave after the completion jump. */
+const LONG_TASK_MS = 5 * 60_000;
+/** Play "failed" when this many tool calls in a row have failed. */
+const FAILURE_STREAK_REACTION = 2;
+const APPROVAL_NUDGE_MS = 60_000;
+const APPROVAL_NUDGE_MAX = 3;
 
 const ANIMATION_STATES = [
   "idle",
@@ -30,6 +38,8 @@ interface RemoteConfig {
   url: string;
   token: string;
   enabled: boolean;
+  /** Let the pet react to task progress (celebrate, frustration, nudges). Default on. */
+  reactions: boolean;
 }
 
 interface PetSummary {
@@ -162,10 +172,32 @@ class LiveActivity {
   commandDetail: string | null = null;
   tools = new Map<string, Record<string, unknown>>();
   approvals = new Map<string, Record<string, unknown>>();
+  /** Per-turn counters; a turn spans agent_start .. agent_end without willContinue. */
+  steps = 0;
+  failures = 0;
+  failureStreak = 0;
+
+  /** Short progress line such as "第 7 步 · 失败 1", or "" before the first tool. */
+  progress(): string {
+    if (this.steps === 0) return "";
+    return this.failures > 0 ? `第 ${this.steps} 步 · 失败 ${this.failures}` : `第 ${this.steps} 步`;
+  }
+
+  /** Prefix a bubble detail line with the progress summary. */
+  withProgress(detail: string | null): string | null {
+    const progress = this.progress();
+    if (!progress) return detail;
+    return oneLine(detail ? `${progress} · ${detail}` : progress);
+  }
 
   apply(type: string, payload: Record<string, unknown> = {}, now = Date.now()): void {
     const id = String(payload.toolCallId ?? "unknown");
     if (type === "agent.started") {
+      if (!this.active || this.completedAt !== null) {
+        this.steps = 0;
+        this.failures = 0;
+        this.failureStreak = 0;
+      }
       this.commandDetail = null;
       this.completedAt = null;
       this.title = "";
@@ -185,6 +217,7 @@ class LiveActivity {
         typeof payload.title === "string" ? payload.title : undefined,
         typeof payload.detail === "string" ? payload.detail : undefined,
       );
+      this.steps += 1;
       this.tools.set(id, {
         ...payload,
         id,
@@ -194,6 +227,12 @@ class LiveActivity {
       });
     } else if (type === "tool.completed" || type === "tool.failed") {
       this.tools.delete(id);
+      if (type === "tool.failed") {
+        this.failures += 1;
+        this.failureStreak += 1;
+      } else {
+        this.failureStreak = 0;
+      }
     } else if (type === "approval.requested") {
       this.approvals.set(id, { ...payload, id, startedAt: now });
     } else if (type === "approval.resolved") {
@@ -231,8 +270,11 @@ class LiveActivity {
       completedAt: this.completedAt,
       startedAt: this.startedAt || now,
       title: this.title || this.phase || "正在处理任务",
-      detail: this.commandDetail ?? (this.detail || null),
-      tools: [...this.tools.values()].slice(-64),
+      detail: active ? this.withProgress(this.commandDetail ?? (this.detail || null)) : this.commandDetail ?? (this.detail || null),
+      tools: [...this.tools.values()].slice(-64).map(tool => ({
+        ...tool,
+        detail: this.withProgress(typeof tool.detail === "string" ? tool.detail : null),
+      })),
       approvals: [...this.approvals.values()].slice(-64),
     };
   }
@@ -266,6 +308,7 @@ async function loadConfig(): Promise<RemoteConfig> {
     url: (process.env.OMP_PET_RELAY_URL || fileCfg.url || DEFAULT_RELAY_URL).trim().replace(/\/+$/, ""),
     token: (process.env.OMP_PET_RELAY_TOKEN || fileCfg.token || fallbackToken || "").trim(),
     enabled: fileCfg.enabled !== false,
+    reactions: fileCfg.reactions !== false,
   };
 }
 
@@ -285,7 +328,7 @@ class RemotePetBridge {
   #lastContext: ExtensionContext | null = null;
   #live = new LiveActivity();
   #backgroundFingerprint = "";
-  #config: RemoteConfig = { url: DEFAULT_RELAY_URL, token: "", enabled: true };
+  #config: RemoteConfig = { url: DEFAULT_RELAY_URL, token: "", enabled: true, reactions: true };
   #configLoaded = false;
 
   async getConfig(forceReload = false): Promise<RemoteConfig> {
@@ -302,6 +345,7 @@ class RemotePetBridge {
       url: patch.url ? patch.url.trim().replace(/\/+$/, "") : current.url,
       token: patch.token !== undefined ? patch.token.trim() : current.token,
       enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
+      reactions: patch.reactions !== undefined ? patch.reactions : current.reactions,
     };
     await saveConfig(next);
     this.#config = next;
@@ -374,8 +418,13 @@ class RemotePetBridge {
 
   enqueue(type: string, ctx: ExtensionContext, payload?: Record<string, unknown>): void {
     this.rememberContext(ctx);
+    const turnStartedAt = this.#live.startedAt;
     this.#live.apply(type, payload);
+    this.#react(type, turnStartedAt);
     if (!this.#config.enabled || !this.#config.token) return;
+    if (type === "tool.started" && payload) {
+      payload = { ...payload, detail: this.#live.withProgress(typeof payload.detail === "string" ? payload.detail : null) };
+    }
     const envelope: PetEventEnvelope = {
       protocolVersion: PROTOCOL_VERSION,
       source: EVENT_SOURCE,
@@ -416,9 +465,71 @@ class RemotePetBridge {
     this.enqueue("client.snapshot", ctx, { ...activity, jobs: backgroundJobPayload(ctx) });
   }
 
+  /**
+   * Pick a one-shot animation for notable moments. The runtime plays it for three
+   * cycles and then settles back to the state animation, so this never sticks.
+   */
+  #react(type: string, turnStartedAt: number): void {
+    const live = this.#live;
+    if (type === "agent.completed") {
+      this.#clearApprovalNudge();
+      const longTask = turnStartedAt > 0 && Date.now() - turnStartedAt >= LONG_TASK_MS;
+      // Let the completion event reach the runtime first so the bubble and the jump line up.
+      this.#playLater("jumping", REACTION_DELAY_MS);
+      if (longTask) this.#playLater("waving", REACTION_DELAY_MS + 2600);
+    } else if (type === "tool.failed" && live.failureStreak === FAILURE_STREAK_REACTION) {
+      this.#playLater("failed", REACTION_DELAY_MS);
+    } else if (type === "approval.requested") {
+      this.#startApprovalNudge();
+    } else if (type === "approval.resolved") {
+      if (live.approvals.size === 0) this.#clearApprovalNudge();
+    }
+  }
+
+  #approvalNudge: NodeJS.Timeout | null = null;
+  #approvalNudges = 0;
+
+  /** While an approval is pending, play "waiting" every minute (at most three times). */
+  #startApprovalNudge(): void {
+    if (this.#approvalNudge) return;
+    this.#approvalNudges = 0;
+    this.#approvalNudge = setInterval(() => {
+      if (this.#live.approvals.size === 0 || this.#approvalNudges >= APPROVAL_NUDGE_MAX) {
+        this.#clearApprovalNudge();
+        return;
+      }
+      this.#approvalNudges += 1;
+      void this.#play("waiting");
+    }, APPROVAL_NUDGE_MS);
+    this.#approvalNudge.unref?.();
+  }
+
+  #clearApprovalNudge(): void {
+    if (this.#approvalNudge) {
+      clearInterval(this.#approvalNudge);
+      this.#approvalNudge = null;
+    }
+  }
+
+  #playLater(animation: string, delayMs: number): void {
+    const timer = setTimeout(() => void this.#play(animation), delayMs);
+    timer.unref?.();
+  }
+
+  async #play(animation: string): Promise<void> {
+    const cfg = this.#config;
+    if (!this.#connected || !cfg.enabled || !cfg.reactions || !cfg.token) return;
+    try {
+      await this.request("/v1/control", { method: "POST", body: JSON.stringify({ action: "play", animation }) }, cfg);
+    } catch {
+      // Reactions are cosmetic; the heartbeat handles reconnects.
+    }
+  }
+
   async disconnect(ctx?: ExtensionContext): Promise<void> {
     const current = ctx ?? this.#lastContext;
     this.#stopHeartbeat();
+    this.#clearApprovalNudge();
     if (current && this.#connected && this.#config.token) {
       try {
         await this.request("/v1/events", {
@@ -528,6 +639,7 @@ function helpText(): string {
     "  /pet play <state>         预览动画 (idle/running/waving/jumping/failed/waiting/review)",
     "  /pet status | /pet doctor 检查连接与桌宠状态",
     "  /pet on | /pet off        启用 / 暂停远程推送",
+    "  /pet reactions on|off     开启 / 关闭任务反应动画（完成跳跃、连续失败、等待确认提醒）",
   ].join("\n");
 }
 
@@ -591,6 +703,17 @@ export default function ompPetRemoteExtension(pi: ExtensionAPI): void {
             await bridge.disconnect(ctx);
             await bridge.updateConfig({ enabled: false });
             notify(ctx, "已暂停远程桌宠事件同步", "info");
+            return;
+          }
+
+          case "reactions": {
+            if (rest !== "on" && rest !== "off") {
+              const cfg = await bridge.getConfig(true);
+              notify(ctx, `任务反应动画当前${cfg.reactions ? "已开启" : "已关闭"}，用法: /pet reactions on|off`, "info");
+              return;
+            }
+            await bridge.updateConfig({ reactions: rest === "on" });
+            notify(ctx, rest === "on" ? "已开启任务反应动画" : "已关闭任务反应动画", "info");
             return;
           }
 

@@ -287,7 +287,7 @@ mustReplace(
   "sync idle roam with shown and visibility"
 );
 
-// (f) Auto-trigger "jumping" celebration on task completed + Idle Roaming State Machine (45s idle -> side walk 2.2-4.2s -> rest 8-16s w/ 40% 2.5s gaze sweep -> 3-4 cycle egg 1.8s -> 15-35s cooldown)
+// (f) Idle Roaming State Machine (45s idle -> side walk 2.2-4.2s -> rest 8-16s w/ 40% 2.5s gaze sweep -> 3-4 cycle egg 1.8s -> 15-35s cooldown)
 const roamCode = `const rm={on:localStorage.getItem("ompPetRoam")!=="0",ms:(()=>{const n=+localStorage.getItem("ompPetIdleMs");return n>=5e3&&n<=3e5?n:45e3})(),m:"off",a:null,g:null,t:0,f:0,z:0,c:0,e:3+(Math.random()<.5?0:1),at:Date.now()};` +
 `function rmCan(){return rm.on&&!document.hidden&&!$e.matches&&!v&&!le&&g.hidden&&S?.state?.animation==="idle"&&S?.state?.reason!=="manual"&&!S?.state?.bubble&&!D}` +
 `function rmStop(rs){rm.t&&clearTimeout(rm.t);rm.z&&clearTimeout(rm.z);rm.f&&cancelAnimationFrame(rm.f);rm.t=rm.z=rm.f=0;const ch=rm.a!==null||rm.g!==null;rm.m="off";rm.a=rm.g=null;if(rs)rm.at=Date.now();if(ch){ae="";_()}}` +
@@ -305,8 +305,8 @@ mustReplace(
 
 mustReplace(
   `await W("pet://state",t=>{S&&(S={...S,state:t.payload},De(t.payload,S.debugEnabled),ue(t.payload.bubble),Ve(t.payload.backgroundBubbles??[]),Ke.hidden=!A,_())});`,
-  `let _ld=new Set;await W("pet://state",t=>{if(!S)return;const p=t.payload,b2=p.bubble,nw=b2?.kind==="completed"&&!_ld.has(b2.id)&&(Date.now()-b2.changedAt)<8e3;if(b2?.id)_ld.add(b2.id);S={...S,state:p};const act=p.animation!=="idle"||p.reason==="manual"||!!b2;if(act)rmStop(!0);De(p,S.debugEnabled);ue(b2);Ve(p.backgroundBubbles??[]);Ke.hidden=!A;_();if(nw&&p.animation!=="jumping")U({action:"play",animation:"jumping"}).catch(()=>{});if(!act)rmSync(!1)});`,
-  "auto-jumping on task completed + instant roam preemption"
+  `await W("pet://state",t=>{if(!S)return;const p=t.payload,b2=p.bubble;S={...S,state:p};const act=p.animation!=="idle"||p.reason==="manual"||!!b2;if(act)rmStop(!0);De(p,S.debugEnabled);ue(b2);Ve(p.backgroundBubbles??[]);Ke.hidden=!A;_();if(!act)rmSync(!1)});`,
+  "instant roam preemption on state (completion jump now comes from the OMP extension)"
 );
 
 mustReplace(
@@ -317,8 +317,8 @@ mustReplace(
 
 mustReplace(
   `const It=await r("get_snapshot");await je(It);St(()=>v!==null||ee);`,
-  `const It=await r("get_snapshot");if(It?.state?.bubble?.id)_ld.add(It.state.bubble.id);await je(It);rmSync(!0);St(()=>v!==null||ee||rm.m==="walk");`,
-  "seed _ld, start idle roam monitor, guard resize during walk"
+  `const It=await r("get_snapshot");await je(It);rmSync(!0);St(()=>v!==null||ee||rm.m==="walk");`,
+  "start idle roam monitor, guard resize during walk"
 );
 
 // Syntax-check JS
