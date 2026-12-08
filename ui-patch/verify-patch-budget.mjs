@@ -7,6 +7,8 @@
  *   1. All `mustReplace(...)` hooks still match the factory JS.
  *   2. Patched JS passes `vm.Script` syntax validation.
  *   3. Brotli (quality 11) compressed CSS <= 2316 bytes and JS <= 9920 bytes.
+ *   4. Smoke run: patched JS executes top to bottom against stubbed DOM/Tauri
+ *      globals, which catches references to identifiers removed by trims.
  *
  * Usage:
  *   node ui-patch/verify-patch-budget.mjs
@@ -17,6 +19,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -65,6 +68,40 @@ console.log(`JS  Brotli: ${res.jsLen} / ${res.jsMax} bytes (headroom: ${jsRemain
 if (res.cssLen > res.cssMax || res.jsLen > res.jsMax) {
   console.error("FAILED: Compressed payload exceeds PE64 embedded asset slot budget!");
   process.exit(1);
+}
+
+// Smoke run: every global access returns a stub; awaiting a stub resolves to a
+// non-thenable stub. A ReferenceError here means a trim removed something in use.
+{
+  const patchedJs = zlib.brotliDecompressSync(Buffer.from(res.jsB64, "base64")).toString("utf8");
+  let settled;
+  const handler = {
+    get(t, p) {
+      if (p === "then") return t.settled ? undefined : (ok) => ok(settled);
+      if (p === Symbol.toPrimitive) return () => 0;
+      if (p === Symbol.iterator) return function* () {};
+      if (p === "length") return 0;
+      return stub;
+    },
+    apply: () => stub,
+    construct: () => stub,
+  };
+  const stub = new Proxy(function () {}, handler);
+  const settledFn = function () {};
+  settledFn.settled = true;
+  settled = new Proxy(settledFn, handler);
+  const ctx = { console, Promise, Math, Date, JSON, Object, Array, Set, Map, WeakMap, Number, String, Symbol, Error, TypeError, Uint8Array,
+    setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, performance: { now: () => 0 } };
+  for (const n of ["window", "document", "localStorage", "matchMedia", "MutationObserver", "ResizeObserver", "screen", "devicePixelRatio",
+    "navigator", "Image", "getComputedStyle", "addEventListener", "fetch", "HTMLElement", "CSS"]) ctx[n] = stub;
+  vm.createContext(ctx);
+  try {
+    await new vm.Script("(async()=>{\n" + patchedJs + "\n})()").runInContext(ctx, { timeout: 3000 });
+  } catch (err) {
+    console.error(`FAILED: Smoke run of patched JS threw ${err.constructor?.name}: ${err.message}`);
+    process.exit(1);
+  }
+  console.log("Smoke run: patched JS executed end to end against stubbed globals.");
 }
 
 console.log("OK: All hooks matched, JS syntax is valid, and Brotli sizes fit within PE64 slots.");

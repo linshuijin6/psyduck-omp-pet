@@ -156,6 +156,26 @@ mustReplace(
   "trim unused Window methods block 2"
 );
 
+// Cut [start, end) between two exact markers; throws if either marker is missing.
+function mustCut(start, end, replacement, label) {
+  const i = js.indexOf(start), j = i < 0 ? -1 : js.indexOf(end, i + 1);
+  if (i < 0 || j < 0) throw new Error("Missing expected JS markers for: " + label);
+  js = js.slice(0, i) + replacement + js.slice(j);
+}
+
+// Budget reclaim (~1.35 KB Brotli): the renderer only uses the current window's
+// outerPosition / setPosition / onMoved, so drop the rest of the Tauri JS API surface.
+mustCut(`function tt(`, `const y=`, ``, "trim private-field helpers tt/nt/Y");
+mustCut(`class rt{`, `var f;`, ``, "trim unused Resource base class");
+mustCut(`class R{`, `class Ge{`, ``, "trim unused Size wrapper");
+mustCut(`let lt=class Z extends rt{`, `function _e(){`, ``, "trim unused Image class & enums");
+mustCut(`async function he(){`, `const be=`, ``, "trim unused getAllWindows");
+mustCut(`async function ot(t,e,n){`, `class Fe{`, ``, "trim unused once/emit/emitTo");
+mustCut(`class He{`, `var Ae;`,
+  `class He{constructor(e){this.label=e,this.listeners=Object.create(null)}async listen(e,n){return this._handleTauriEvent(e,n)?()=>{const i=this.listeners[e];i.splice(i.indexOf(n),1)}:W(e,n,{target:{kind:"Window",label:this.label}})}_handleTauriEvent(e,n){return be.includes(e)?(e in this.listeners?this.listeners[e].push(n):this.listeners[e]=[n],!0):!1}async outerPosition(){return r("plugin:window|outer_position",{label:this.label}).then(e=>new k(e))}async setPosition(e){return r("plugin:window|set_position",{label:this.label,value:e instanceof J?e:new J(e)})}async onMoved(e){return this.listen(f.WINDOW_MOVED,n=>{n.payload=new k(n.payload),e(n)})}}`,
+  "slim Window class to the methods the renderer uses");
+mustCut(`var Ae;`, `async function ct(){`, ``, "trim unused window enums");
+
 // (a) Remove speech-tail hit rect under #bubble
 mustReplace(
   `if(c.push(de),d.id==="bubble"){const V=(L.left+L.right)/2,et=ne({left:V-7,right:V+7,top:L.bottom,bottom:L.bottom+8},window.devicePixelRatio);c.push(et)}`,
