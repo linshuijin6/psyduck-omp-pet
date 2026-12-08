@@ -91,7 +91,7 @@ if (res.cssLen > res.cssMax || res.jsLen > res.jsMax) {
   settledFn.settled = true;
   settled = new Proxy(settledFn, handler);
   const ctx = { console, Promise, Math, Date, JSON, Object, Array, Set, Map, WeakMap, Number, String, Symbol, Error, TypeError, Uint8Array,
-    setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, performance: { now: () => 0 } };
+    setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, performance: { now: () => 0 } };
   for (const n of ["window", "document", "localStorage", "matchMedia", "MutationObserver", "ResizeObserver", "screen", "devicePixelRatio",
     "navigator", "Image", "getComputedStyle", "addEventListener", "fetch", "HTMLElement", "CSS"]) ctx[n] = stub;
   vm.createContext(ctx);

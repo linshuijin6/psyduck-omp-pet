@@ -277,7 +277,7 @@ mustReplace(
 
 mustReplace(
   `b.addEventListener("pointerup",t=>{const e=v;!e||e.id!==t.pointerId||(Ze(t).catch(ce),v=null,b.hasPointerCapture(t.pointerId)&&b.releasePointerCapture(t.pointerId),e.gesture.moved||Ee(),_())});for(const t of["pointercancel","lostpointercapture"])b.addEventListener(t,()=>{v=null,le=b.matches(":hover"),_()});`,
-  `b.addEventListener("pointerup",t=>{const e=v;!e||e.id!==t.pointerId||(Ze(t).catch(ce),v=null,b.hasPointerCapture(t.pointerId)&&b.releasePointerCapture(t.pointerId),e.gesture.moved?setTimeout(flp,150):Ee(),_(),rmSync(!0))});for(const t of["pointercancel","lostpointercapture"])b.addEventListener(t,()=>{v=null,le=b.matches(":hover"),_(),rmSync(!0)});`,
+  `b.addEventListener("pointerup",t=>{const e=v;!e||e.id!==t.pointerId||(Ze(t).catch(ce),v=null,b.hasPointerCapture(t.pointerId)&&b.releasePointerCapture(t.pointerId),e.gesture.moved?setTimeout(flp,150):cpPet(),_(),rmSync(!0))});for(const t of["pointercancel","lostpointercapture"])b.addEventListener(t,()=>{v=null,le=b.matches(":hover"),_(),rmSync(!0)});`,
   "resume idle roam timer after drag end"
 );
 
@@ -304,9 +304,30 @@ const roamCode = `const rm={on:localStorage.getItem("ompPetRoam")!=="0",ms:(()=>
 `let fl=!1;async function flp(){try{const[p,mo]=await Promise.all([ke.outerPosition(),r("plugin:window|current_monitor")]);if(!mo)return;const d=mo.scaleFactor||1,w=mo.workArea||mo,o=(innerWidth-208)*d,px=p.x+(fl?o:0),n=px+506*d>w.position.x+w.size.width&&px-300*d>=w.position.x;if(n!==fl){fl=n;document.body.classList.toggle("fl",n);await xt(new k(Math.round(px-(n?o:0)),p.y))}}catch{}}` +
 `function rmCool(){if(!rmCan()){rmStop(!1);return}rm.m="cool";rm.a=rm.g=null;_();rm.t=setTimeout(rmWalk,(15+Math.random()*20)*1e3)}`;
 
+// (g) Companion layer. Extra CSS rides in the JS slot (CSS slot is nearly full):
+//     light theme following the system, and a transient speech pill (#say).
+//     Clicking the pet when no task is running pets it (5 quick clicks = headache);
+//     a local timer nudges a break after 90 busy minutes and on late-night work.
+const companionCode = `document.head.insertAdjacentHTML("beforeend","<style>` +
+`#say{position:absolute;z-index:4;left:206px;top:8px;max-width:300px;padding:5px 11px;border:1px solid #fbbf24;border-radius:12px;background:#0d121ef0;color:#fde68a;font-size:12.5px;line-height:1.4;pointer-events:none}` +
+`.fl #say{left:auto;right:206px}#say[hidden]{display:none}` +
+`@media(prefers-color-scheme:light){` +
+`.activity-bubble,.background-bubble,.background-summary,.background-stack-layer{background:rgb(255 255 255/94%)}` +
+`.background-bubble:hover,.background-summary:hover{background:#f1f5f9}` +
+`#bubble-title,.background-bubble strong,.background-summary strong{color:#0f172a}#bubble-detail{color:#334155}.background-bubble p{color:#475569}` +
+`#pet-controls{background:#fffffff5;border-color:#cbd5e1}button{color:#0f172a;background:#0f172a0d}.stack-icon:after{background:#fff}` +
+`#say{background:#fffbeb;color:#92400e}}</style>");` +
+`const cpEl=document.createElement("div");cpEl.id="say";cpEl.hidden=!0;cpEl.setAttribute("role","status");document.querySelector("#app").append(cpEl);let cpTm=0;` +
+`function cpSay(t){cpEl.textContent=t;cpEl.hidden=!1;cpEl.classList.remove("bubble-enter");cpEl.offsetWidth;cpEl.classList.add("bubble-enter");clearTimeout(cpTm);cpTm=setTimeout(()=>{cpEl.hidden=!0},4500)}` +
+`const cpLines=["嘎？","我在呢，有事叫我","头有点痛……但还能坚持","今天也要加油鸭","嘎嘎！","摸摸头就不痛了"];let cpN=0,cpT=0;` +
+`function cpPet(){if((D&&D.kind!=="completed")||H.length)return Ee();const n=Date.now();cpN=n-cpT<1500?cpN+1:1;cpT=n;if(cpN>=5){cpN=0;cpSay("头…头好痛……");U({action:"play",animation:"failed"}).catch(()=>{})}else{cpSay(cpLines[Math.random()*cpLines.length|0]);U({action:"play",animation:Math.random()<.5?"waving":"jumping"}).catch(()=>{})}}` +
+`let cpBusy=0,cpLast=0,cpWarn=0,cpNight=0;setInterval(()=>{const n=Date.now(),act=!!(D&&D.expiresAt===null&&D.kind!=="completed")||H.length>0;if(!act)return;if(!cpBusy||n-cpLast>6e5)cpBusy=n;cpLast=n;const h=new Date().getHours();` +
+`if(n-cpBusy>=54e5&&n-cpWarn>=18e5){cpWarn=n;cpSay("已经连续忙了 "+Math.round((n-cpBusy)/6e4)+" 分钟，起来活动一下吧");U({action:"play",animation:"waving"}).catch(()=>{})}` +
+`else if(h<5&&n-cpNight>=72e5){cpNight=n;cpSay("都 "+h+" 点了，忙完这个就早点休息鸭")}},6e4);`;
+
 mustReplace(
   `let me=!1,S=null,F=null,oe=null,ae="",We=performance.now(),le=!1,G=performance.now()+2100,v=null;`,
-  `let me=!1,S=null,F=null,oe=null,ae="",We=performance.now(),le=!1,G=performance.now()+2100,v=null;` + roamCode,
+  `let me=!1,S=null,F=null,oe=null,ae="",We=performance.now(),le=!1,G=performance.now()+2100,v=null;` + roamCode + companionCode,
   "inject idle roaming state machine"
 );
 
