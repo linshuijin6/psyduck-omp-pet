@@ -1,0 +1,7 @@
+{
+    "id":  "default-pet",
+    "displayName":  "Pi-Bot",
+    "description":  "Original crisp pixel-art Pi-Bot companion (Codex v2, 1536x2288 RGBA PNG).",
+    "spriteVersionNumber":  2,
+    "spritesheetPath":  "spritesheet.png"
+}

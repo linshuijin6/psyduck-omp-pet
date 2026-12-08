@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Psyduck Codex v3 Q-Plush Cel-Shaded Renderer</title>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    background: #181920;
+    color: #f1f5f9;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+  #sheetCanvas {
+    position: absolute;
+    left: -9999px;
+    top: -9999px;
+    pointer-events: none;
+  }
+  #previewCanvas {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+</style>
+</head>
+<body>
+<canvas id="sheetCanvas" width="1536" height="2288"></canvas>
+<canvas id="previewCanvas" width="1920" height="2820"></canvas>
+<script>
+(function () {
+  "use strict";
+
+  const CELL_W = 192;
+  const CELL_H = 208;
+  const COLS = 8;
+  const ROWS = 11;
+  const GROUND_Y = 185; // Strictly locked ground contact baseline across all standing/walking frames
+
+  // =========================================================================
+  // v3 Warm Q-Plush Cel-Shaded Palette (Matched to Approved Fig.2 3-View Sheet)
+  // =========================================================================
+  const PAL = {
+    outlineOuter: "#4A2D1B", // Deep warm cocoa silhouette outline
+    outlineInner: "#6B4025", // Soft warm chestnut inner feature outline
+    outlineFine:  "#875433", // Delicate webbing / crease detail line
+    rimHalo:      "rgb(255, 250, 232)",
+    rimAlpha:     0.18,
+
+    bodyMain:     "#FFDA5A", // Warm creamy butter-yellow
+    bodyShadow:   "#F4A23A", // Warm peach-amber hue-shifted cel shadow
+    bodyHi:       "#FFF2A8", // Soft lemon-cream crown crescent highlight
+    cheekBlush:   "rgba(255, 118, 108, 0.42)",
+
+    billMain:     "#FFF0D4", // Creamy almond duck bill
+    billShadow:   "#ECC498", // Soft apricot-tan lower cushion shadow
+    billHi:       "#FFFCF6", // Upper nasal bridge soft shine
+    nostril:      "#73472C",
+
+    footMain:     "#FFE8C2", // Sturdy cream-apricot 3-toed webbed feet
+    footShadow:   "#E8B682",
+
+    eyeWhite:     "#FFFFFF", // Crisp bright sclera (zero grey lid cap)
+    pupil:        "#231710", // Pinpoint espresso dot pupil
+
+    hair:         "#2A1E17", // Playful rounded dark crown feather tufts
+
+    mouthInner:   "#B84E56",
+    mouthFloor:   "#F4979B",
+
+    groundShadow: "rgba(36, 24, 15, 0.20)",
+    psyPurple:    "#A855F7",
+    psyCyan:      "#22D3EE",
+    psyCore:      "#F0ABFC",
+    starGold:     "#FFE066"
+  };
+
+  function setupStroke(ctx, width = 2.9, color = PAL.outlineOuter) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+  }
+
+  // =========================================================================
+  // 1. Approved Fig.2 Q-Plush Pear Proportion (~1.17:1 overall, 124.5px torso+head)
+  // Pivot (0, 0) = lower belly base at y = 173 (GROUND_Y - 12), leaving 12px for webbed feet
+  // =========================================================================
+  function buildPlushPearPath(bW = 0, headShiftX = 0) {
+    const p = new Path2D();
+    const hs = headShiftX;
+
+    p.moveTo(hs, -123);
+    p.bezierCurveTo(24.5 + hs, -123, 39.6 + hs, -108.5, 39.6 + hs, -89.5);
+    p.bezierCurveTo(39.6 + hs, -78.5, 34.4 + hs * 0.65, -73.5, 33.6 + hs * 0.45, -69.5);
+    p.bezierCurveTo(39.5 + hs * 0.25, -60.0, 43.8 + bW, -46.0, 43.4 + bW, -29.0);
+    p.bezierCurveTo(43.0 + bW * 0.7, -9.5, 28.5, 1.5, 0, 1.5);
+    p.bezierCurveTo(-28.5, 1.5, -43.0 - bW * 0.7, -9.5, -43.4 - bW, -29.0);
+    p.bezierCurveTo(-43.8 - bW, -46.0, -39.5 + hs * 0.25, -60.0, -33.6 + hs * 0.45, -69.5);
+    p.bezierCurveTo(-34.4 + hs * 0.65, -73.5, -39.6 + hs, -78.5, -39.6 + hs, -89.5);
+    p.bezierCurveTo(-39.6 + hs, -108.5, -24.5 + hs, -123, hs, -123);
+    p.closePath();
+    return p;
+  }
+
+  // =========================================================================
+  // 2. Tall Distinct Three-Toed Webbed Duck Feet (12px visible height, planted on y = 185)
+  // =========================================================================
+  function drawWebbedFoot(ctx, x, y, angleDeg = 0, scaleX = 1, scaleY = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((angleDeg * Math.PI) / 180);
+    ctx.scale(scaleX, scaleY);
+
+    const p = new Path2D();
+    p.moveTo(-6.5, -11.5);
+    p.bezierCurveTo(-9.5, -5.0, -18.5, -0.5, -19.8, 3.0);
+    p.bezierCurveTo(-20.4, 5.2, -14.2, 5.4, -9.5, 3.4);
+    p.bezierCurveTo(-6.0, 2.0, -4.0, 5.2, 0, 5.4);
+    p.bezierCurveTo(4.0, 5.2, 6.0, 2.0, 9.5, 3.4);
+    p.bezierCurveTo(14.2, 5.4, 20.4, 5.2, 19.8, 3.0);
+    p.bezierCurveTo(18.5, -0.5, 9.5, -5.0, 6.5, -11.5);
+    p.closePath();
+
+    ctx.fillStyle = PAL.footMain;
+    ctx.fill(p);
+
+    ctx.save();
+    ctx.clip(p);
+    ctx.fillStyle = PAL.footShadow;
+    ctx.beginPath();
+    ctx.ellipse(0, -9.2, 12, 5.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-22, 3.4);
+    ctx.quadraticCurveTo(0, 1.8, 22, 3.4);
+    ctx.lineTo(22, 8);
+    ctx.lineTo(-22, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    setupStroke(ctx, 2.55, PAL.outlineOuter);
+    ctx.stroke(p);
+
+    setupStroke(ctx, 1.5, PAL.outlineFine);
+    ctx.beginPath();
+    ctx.moveTo(-4.5, -3.2);
+    ctx.quadraticCurveTo(-7.2, 0.2, -9.0, 2.8);
+    ctx.moveTo(4.5, -3.2);
+    ctx.quadraticCurveTo(7.2, 0.2, 9.0, 2.8);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 3. Perky Pointed Duck Tail Peeking from Hip
+  // =========================================================================
+  function drawTail(ctx, side = 1, wagDeg = 0) {
+    ctx.save();
+    ctx.translate(side * 38.5, -20);
+    ctx.scale(side, 1);
+    ctx.rotate((wagDeg * Math.PI) / 180);
+
+    const p = new Path2D();
+    p.moveTo(-5, -6);
+    p.bezierCurveTo(5, -9, 14, -15, 17.5, -22);
+    p.bezierCurveTo(18.5, -11, 13, 0, 1.5, 5.5);
+    p.closePath();
+
+    ctx.fillStyle = PAL.bodyMain;
+    ctx.fill(p);
+
+    ctx.save();
+    ctx.clip(p);
+    ctx.fillStyle = PAL.bodyShadow;
+    ctx.beginPath();
+    ctx.moveTo(-5, 0);
+    ctx.quadraticCurveTo(8, -3, 18, -17);
+    ctx.lineTo(20, 8);
+    ctx.lineTo(-6, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    setupStroke(ctx, 2.65, PAL.outlineOuter);
+    ctx.stroke(p);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 4. Three Playful Rounded Droplet Feather Tufts
+  // =========================================================================
+  function drawCrownHairs(ctx, rootX, rootY, swayDeg = 0, mode = "normal") {
+    ctx.save();
+    ctx.translate(rootX, rootY);
+
+    const tufts = mode === "frizz"
+      ? [
+          { rot: -35 + swayDeg, len: 18.5, curve: -3.5 },
+          { rot: 3 + swayDeg * 1.15, len: 23.0, curve: 2.5 },
+          { rot: 38 + swayDeg, len: 17.5, curve: 4.5 }
+        ]
+      : [
+          { rot: -24 + swayDeg * 0.9, len: 16.5, curve: -3.5 },
+          { rot: 8 + swayDeg * 1.15, len: 22.0, curve: 4.2 },
+          { rot: 36 + swayDeg * 0.85, len: 15.5, curve: 5.5 }
+        ];
+
+    for (let i = 0; i < tufts.length; i++) {
+      const t = tufts[i];
+      ctx.save();
+      ctx.rotate((t.rot * Math.PI) / 180);
+      ctx.fillStyle = PAL.hair;
+      ctx.beginPath();
+      ctx.moveTo(-2.3, 2.5);
+      ctx.bezierCurveTo(-4.0, -t.len * 0.45, t.curve - 3.8, -t.len * 0.96, t.curve, -t.len);
+      ctx.bezierCurveTo(t.curve + 4.0, -t.len * 0.92, 3.8, -t.len * 0.38, 2.3, 2.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 5. Sleek Sloping 3-Tip Chubby Arms (Matched 1:1 to Fig.2 Front & Headache Views)
+  // =========================================================================
+  function drawFlipperArm(ctx, side, pose, param = 0, headShiftX = 0) {
+    ctx.save();
+
+    if (pose === "down") {
+      const sx = side * 34.0 + headShiftX * 0.25;
+      const sy = -65.0;
+      ctx.translate(sx, sy);
+      ctx.scale(side, 1);
+      ctx.rotate(((-6 - param) * Math.PI) / 180);
+
+      const fillP = new Path2D();
+      fillP.moveTo(-7, -4);
+      fillP.bezierCurveTo(6, -1, 16, 12, 21.5, 27);
+      fillP.bezierCurveTo(23.5, 30.5, 20.5, 32.5, 17.5, 30.5);
+      fillP.bezierCurveTo(17.0, 34.5, 12.5, 35.0, 11.0, 31.5);
+      fillP.bezierCurveTo(9.0, 34.0, 5.0, 32.5, 5.2, 28.5);
+      fillP.bezierCurveTo(2.0, 21, -3.5, 13, -7, 6);
+      fillP.closePath();
+
+      ctx.fillStyle = PAL.bodyMain;
+      ctx.fill(fillP);
+
+      ctx.save();
+      ctx.clip(fillP);
+      ctx.fillStyle = PAL.bodyShadow;
+      ctx.beginPath();
+      ctx.moveTo(0, 16);
+      ctx.quadraticCurveTo(10, 26, 23, 27);
+      ctx.lineTo(25, 38);
+      ctx.lineTo(-4, 38);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      setupStroke(ctx, 2.85, PAL.outlineOuter);
+      ctx.beginPath();
+      ctx.moveTo(0.2, -3.6);
+      ctx.bezierCurveTo(7.5, 0.5, 16.5, 13, 21.5, 27);
+      ctx.bezierCurveTo(23.5, 30.5, 20.5, 32.5, 17.5, 30.5);
+      ctx.bezierCurveTo(17.0, 34.5, 12.5, 35.0, 11.0, 31.5);
+      ctx.bezierCurveTo(9.0, 34.0, 5.0, 32.5, 5.2, 28.5);
+      ctx.bezierCurveTo(3.2, 23.5, 0.5, 18.5, -1.8, 14.5);
+      ctx.stroke();
+
+    } else if (pose === "headache") {
+      // Plush gap-free chubby arm hugging flush against cheek & temple (Fig.2 Rightmost Pose!)
+      const sx = side * 34.5 + headShiftX * 0.45;
+      const sy = -57.0;
+      ctx.translate(sx, sy);
+      ctx.scale(side, 1);
+      ctx.rotate((param * Math.PI) / 180);
+
+      // Fill hugs inward (-5..-2) flush against cheek so there is ZERO hollow gap at elbow!
+      const fillP = new Path2D();
+      fillP.moveTo(-7, 6);
+      fillP.bezierCurveTo(14, 4, 22.5, -11, 19.5, -28.5);
+      fillP.bezierCurveTo(17, -40.5, 8.5, -49, 0.5, -48);
+      // 3 little pointed-round claw tips pressing temple
+      fillP.bezierCurveTo(-3.2, -48.5, -4.2, -44, -1.2, -42);
+      fillP.bezierCurveTo(-4.8, -40.5, -4.2, -35.8, -0.5, -34.8);
+      fillP.bezierCurveTo(-3.2, -32.8, -1.8, -28.5, 1.5, -28.5);
+      // Flush inner contour tucked inside cheek silhouette
+      fillP.bezierCurveTo(-1.0, -22, -2.5, -12, -5.5, -3);
+      fillP.closePath();
+
+      ctx.fillStyle = PAL.bodyMain;
+      ctx.fill(fillP);
+
+      ctx.save();
+      ctx.clip(fillP);
+      ctx.fillStyle = PAL.bodyShadow;
+      ctx.beginPath();
+      ctx.moveTo(-2, 6);
+      ctx.bezierCurveTo(13, 2, 18.5, -12, 15.0, -31);
+      ctx.lineTo(25, -28);
+      ctx.lineTo(25, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Outer elbow + 3 temple tips + neat inner wrist/cheek overlap crease (just like Fig.2!)
+      setupStroke(ctx, 2.85, PAL.outlineOuter);
+      ctx.beginPath();
+      ctx.moveTo(2.8, 4.2);
+      ctx.bezierCurveTo(15.5, 2, 22.5, -11, 19.5, -28.5);
+      ctx.bezierCurveTo(17, -40.5, 8.5, -49, 0.5, -48);
+      ctx.bezierCurveTo(-3.2, -48.5, -4.2, -44, -1.2, -42);
+      ctx.bezierCurveTo(-4.8, -40.5, -4.2, -35.8, -0.5, -34.8);
+      ctx.bezierCurveTo(-3.2, -32.8, -1.8, -28.5, 1.5, -28.5);
+      ctx.bezierCurveTo(4.0, -24.5, 4.2, -17.5, 2.0, -12.5);
+      ctx.stroke();
+
+    } else if (pose === "wave") {
+      const sx = side * 34.0 + headShiftX * 0.4;
+      const sy = -64.0;
+      ctx.translate(sx, sy);
+      ctx.scale(side, 1);
+      ctx.rotate(((-136 + param) * Math.PI) / 180);
+
+      const fillP = new Path2D();
+      fillP.moveTo(-7, -4);
+      fillP.bezierCurveTo(6, -2, 15.5, 10, 19.5, 24);
+      fillP.bezierCurveTo(21, 27.5, 18, 29.5, 15, 27.5);
+      fillP.bezierCurveTo(14.5, 31, 10.5, 31.5, 9, 28);
+      fillP.bezierCurveTo(7, 30.5, 3.5, 29, 3.5, 25);
+      fillP.bezierCurveTo(0, 17, -4, 8, -7, -4);
+      fillP.closePath();
+
+      ctx.fillStyle = PAL.bodyMain;
+      ctx.fill(fillP);
+
+      ctx.save();
+      ctx.clip(fillP);
+      ctx.fillStyle = PAL.bodyShadow;
+      ctx.beginPath();
+      ctx.ellipse(14.5, 16, 5.2, 13, 0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      setupStroke(ctx, 2.85, PAL.outlineOuter);
+      ctx.beginPath();
+      ctx.moveTo(1.5, -3.0);
+      ctx.bezierCurveTo(8, 0, 15.5, 11, 19.5, 24);
+      ctx.bezierCurveTo(21, 27.5, 18, 29.5, 15, 27.5);
+      ctx.bezierCurveTo(14.5, 31, 10.5, 31.5, 9, 28);
+      ctx.bezierCurveTo(7, 30.5, 3.5, 29, 3.5, 25);
+      ctx.bezierCurveTo(1.0, 18, -1.5, 10, -2.8, 4.5);
+      ctx.stroke();
+
+    } else if (pose === "chin") {
+      ctx.translate(side * 34.5 + headShiftX * 0.4, -60.0);
+      ctx.scale(side, 1);
+      ctx.rotate((param * Math.PI) / 180);
+
+      const p = new Path2D();
+      p.moveTo(-6, -2);
+      p.bezierCurveTo(7, 3, 9, 17, -1, 20.5);
+      p.bezierCurveTo(-10, 23.5, -21, 20.5, -25.5, 15);
+      p.bezierCurveTo(-28.5, 11, -25, 6.5, -19, 7.5);
+      p.bezierCurveTo(-12, 8.5, -6.5, 8.5, -4, 2);
+      p.closePath();
+
+      ctx.fillStyle = PAL.bodyMain;
+      ctx.fill(p);
+
+      ctx.save();
+      ctx.clip(p);
+      ctx.fillStyle = PAL.bodyShadow;
+      ctx.beginPath();
+      ctx.ellipse(-6, 19.5, 16, 4.8, 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      setupStroke(ctx, 2.55, PAL.outlineInner);
+      ctx.beginPath();
+      ctx.moveTo(1.5, 0.5);
+      ctx.bezierCurveTo(7.5, 4.5, 9, 17, -1, 20.5);
+      ctx.bezierCurveTo(-10, 23.5, -21, 20.5, -25.5, 15);
+      ctx.bezierCurveTo(-28.5, 11, -25, 6.5, -19, 7.5);
+      ctx.bezierCurveTo(-13.5, 8.2, -9, 8.5, -5.8, 6.0);
+      ctx.stroke();
+
+    } else if (pose === "belly") {
+      ctx.translate(side * 35.5 + headShiftX * 0.3, -60.0);
+      ctx.scale(side, 1);
+
+      const p = new Path2D();
+      p.moveTo(-6, -2);
+      p.bezierCurveTo(7, 2, 10.5, 16, 2, 23);
+      p.bezierCurveTo(-4, 27.5, -13.5, 26, -16, 21);
+      p.bezierCurveTo(-18, 17, -14, 13, -9, 13.5);
+      p.bezierCurveTo(-4.5, 14, -3.5, 6, -6, -2);
+      p.closePath();
+
+      ctx.fillStyle = PAL.bodyMain;
+      ctx.fill(p);
+
+      ctx.save();
+      ctx.clip(p);
+      ctx.fillStyle = PAL.bodyShadow;
+      ctx.beginPath();
+      ctx.ellipse(-3.5, 23.5, 14, 4.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      setupStroke(ctx, 2.55, PAL.outlineInner);
+      ctx.beginPath();
+      ctx.moveTo(1.5, 0.5);
+      ctx.bezierCurveTo(7.5, 4, 10.5, 16, 2, 23);
+      ctx.bezierCurveTo(-4, 27.5, -13.5, 26, -16, 21);
+      ctx.bezierCurveTo(-18, 17, -14, 13, -9, 13.5);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 6. Signature Fig.2 Omega-Cushion 3D Duck Bill (with true 2.5D forward jut on 3/4 walk!)
+  // =========================================================================
+  function drawDuckBill(ctx, faceShiftX = 0, faceShiftY = 0, mouthOpen = 0) {
+    ctx.save();
+    const bx = faceShiftX * 1.15;
+    const by = -70.5 + faceShiftY;
+    ctx.translate(bx, by);
+
+    const leadR = faceShiftX > 0 ? 1.12 : (faceShiftX < 0 ? 0.88 : 1.0);
+    const leadL = faceShiftX < 0 ? 1.12 : (faceShiftX > 0 ? 0.88 : 1.0);
+    // True 2.5D forward tip projection when turning left/right (matches Fig.2 middle view!)
+    const jutX = faceShiftX * 0.72;
+
+    // Subtle soft warm bounce shadow on upper tummy right under bill
+    ctx.fillStyle = "rgba(234, 146, 40, 0.26)";
+    ctx.beginPath();
+    ctx.ellipse(jutX * 0.65, 20.5 + mouthOpen * 3.8, 18.5, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (mouthOpen > 0.05) {
+      const drop = mouthOpen * 5.2;
+      const lowP = new Path2D();
+      lowP.moveTo(-15.5 * leadL + jutX * 0.3, 10.5);
+      lowP.bezierCurveTo(-14.5 * leadL + jutX * 0.7, 19.5 + drop, -7.2 * leadL + jutX, 22.8 + drop, jutX, 22.8 + drop);
+      lowP.bezierCurveTo(7.2 * leadR + jutX, 22.8 + drop, 14.5 * leadR + jutX * 0.7, 19.5 + drop, 15.5 * leadR + jutX * 0.3, 10.5);
+      lowP.closePath();
+
+      ctx.fillStyle = PAL.billShadow;
+      ctx.fill(lowP);
+
+      ctx.save();
+      const cavP = new Path2D();
+      cavP.moveTo(-11.8 * leadL + jutX * 0.3, 11.5);
+      cavP.bezierCurveTo(-10.8 * leadL + jutX * 0.7, 17.5 + drop * 0.82, -5.2 * leadL + jutX, 19.8 + drop * 0.82, jutX, 19.8 + drop * 0.82);
+      cavP.bezierCurveTo(5.2 * leadR + jutX, 19.8 + drop * 0.82, 10.8 * leadR + jutX * 0.7, 17.5 + drop * 0.82, 11.8 * leadR + jutX * 0.3, 11.5);
+      cavP.closePath();
+      ctx.fillStyle = PAL.mouthInner;
+      ctx.fill(cavP);
+
+      ctx.clip(cavP);
+      ctx.fillStyle = PAL.mouthFloor;
+      ctx.beginPath();
+      ctx.ellipse(jutX, 18.4 + drop * 0.72, 8.8, 4.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      setupStroke(ctx, 2.25, PAL.outlineInner);
+      ctx.stroke(lowP);
+    }
+
+    const lift = mouthOpen * 1.5;
+    const botY = 19.5 - lift;
+    const p = new Path2D();
+    p.moveTo(0, -15.5 - lift * 0.3);
+    p.bezierCurveTo(5.2 * leadR, -15.5 - lift * 0.3, 8.8 * leadR, -9.8, 16.5 * leadR + jutX * 0.15, -8.5);
+    p.bezierCurveTo(22.2 * leadR + jutX * 0.25, -7.5, 22.8 * leadR + jutX * 0.4, -2.5, 20.2 * leadR + jutX * 0.5, 2.2);
+    p.bezierCurveTo(18.8 * leadR + jutX * 0.6, 4.8, 22.8 * leadR + jutX * 0.85, 9.5, 21.2 * leadR + jutX, 14.2 - lift * 0.5);
+    p.bezierCurveTo(19.2 * leadR + jutX, botY - 0.6, 10.5 * leadR + jutX, botY, jutX, botY);
+    p.bezierCurveTo(-10.5 * leadL + jutX, botY, -19.2 * leadL + jutX, botY - 0.6, -21.2 * leadL + jutX * 0.85, 14.2 - lift * 0.5);
+    p.bezierCurveTo(-22.8 * leadL + jutX * 0.7, 9.5, -18.8 * leadL + jutX * 0.5, 4.8, -20.2 * leadL + jutX * 0.4, 2.2);
+    p.bezierCurveTo(-22.8 * leadL + jutX * 0.3, -2.5, -22.2 * leadL + jutX * 0.15, -7.5, -16.5 * leadL, -8.5);
+    p.bezierCurveTo(-8.8 * leadL, -9.8, -5.2 * leadL, -15.5 - lift * 0.3, 0, -15.5 - lift * 0.3);
+    p.closePath();
+
+    ctx.fillStyle = PAL.billMain;
+    ctx.fill(p);
+
+    ctx.save();
+    ctx.clip(p);
+
+    ctx.fillStyle = PAL.billHi;
+    ctx.beginPath();
+    ctx.ellipse(-1.5 + jutX * 0.4, -7.5, 11.5, 4.8, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = PAL.billShadow;
+    ctx.beginPath();
+    ctx.moveTo(-28 + jutX, 11.2 - lift * 0.5);
+    ctx.bezierCurveTo(-14 + jutX, 16.8 - lift * 0.6, 14 + jutX, 16.8 - lift * 0.6, 28 + jutX, 11.2 - lift * 0.5);
+    ctx.lineTo(30 + jutX, 24);
+    ctx.lineTo(-30 + jutX, 24);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+
+    setupStroke(ctx, 2.35, PAL.outlineInner);
+    ctx.stroke(p);
+
+    setupStroke(ctx, 1.85, PAL.nostril);
+    ctx.beginPath();
+    ctx.moveTo(-5.5 * leadL + jutX * 0.15, -7.2 - lift * 0.3);
+    ctx.quadraticCurveTo(-4.0 * leadL + jutX * 0.15, -9.5 - lift * 0.3, -2.8 * leadL + jutX * 0.15, -8.2 - lift * 0.3);
+    ctx.moveTo(5.5 * leadR + jutX * 0.15, -7.2 - lift * 0.3);
+    ctx.quadraticCurveTo(4.0 * leadR + jutX * 0.15, -9.5 - lift * 0.3, 2.8 * leadR + jutX * 0.15, -8.2 - lift * 0.3);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 7. Expressive Kawaii Eyes
+  // =========================================================================
+  function drawEyes(ctx, opts) {
+    const faceShiftX = opts.faceShiftX || 0;
+    const faceShiftY = opts.faceShiftY || 0;
+    const eyeMode = opts.eyeMode || "normal";
+    const pupilDx = opts.pupilDx || 0;
+    const pupilDy = opts.pupilDy || 0;
+
+    const baseY = -90.5 + faceShiftY;
+    const eyes = [
+      {
+        side: -1,
+        cx: -16.8 + faceShiftX * 0.95,
+        cy: baseY,
+        rx: 10.6 * (faceShiftX < 0 ? 0.92 : 1.02),
+        ry: 9.2,
+        tilt: -0.04
+      },
+      {
+        side: 1,
+        cx: 16.8 + faceShiftX * 0.95,
+        cy: baseY,
+        rx: 10.6 * (faceShiftX > 0 ? 0.92 : 1.02),
+        ry: 9.2,
+        tilt: 0.04
+      }
+    ];
+
+    for (const e of eyes) {
+      ctx.save();
+      ctx.translate(e.cx, e.cy);
+
+      if (eyeMode === "blink") {
+        setupStroke(ctx, 2.6, PAL.outlineOuter);
+        ctx.beginPath();
+        ctx.moveTo(-e.rx * 0.82, 0.5);
+        ctx.bezierCurveTo(-e.rx * 0.32, 3.8, e.rx * 0.32, 3.8, e.rx * 0.82, 0.5);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      if (eyeMode === "happy") {
+        setupStroke(ctx, 3.0, PAL.outlineOuter);
+        ctx.beginPath();
+        ctx.moveTo(-e.rx * 0.78, 2.4);
+        ctx.bezierCurveTo(-e.rx * 0.38, -5.8, e.rx * 0.38, -5.8, e.rx * 0.78, 2.4);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      if (eyeMode === "psychic") {
+        setupStroke(ctx, 2.95, PAL.outlineOuter);
+        ctx.beginPath();
+        if (e.side === -1) {
+          ctx.moveTo(-e.rx * 0.74, -4.2);
+          ctx.lineTo(e.rx * 0.56, 0.4);
+          ctx.lineTo(-e.rx * 0.74, 4.6);
+        } else {
+          ctx.moveTo(e.rx * 0.74, -4.2);
+          ctx.lineTo(-e.rx * 0.56, 0.4);
+          ctx.lineTo(e.rx * 0.74, 4.6);
+        }
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
+
+      // Open sclera modes: "normal" | "squint" (soft 72%-open pondering eye!) | "dizzy"
+      const ep = new Path2D();
+      if (eyeMode === "squint") {
+        ep.moveTo(-e.rx, -1.8);
+        ep.bezierCurveTo(-e.rx * 0.45, -6.8, e.rx * 0.45, -6.8, e.rx, -1.8);
+        ep.bezierCurveTo(e.rx * 1.02, e.ry * 0.98, -e.rx * 1.02, e.ry * 0.98, -e.rx, -1.8);
+        ep.closePath();
+      } else {
+        ep.ellipse(0, 0, e.rx, e.ry, e.tilt, 0, Math.PI * 2);
+      }
+
+      ctx.fillStyle = PAL.eyeWhite;
+      ctx.fill(ep);
+
+      ctx.save();
+      ctx.clip(ep);
+
+      if (eyeMode === "dizzy") {
+        setupStroke(ctx, 1.95, PAL.outlineOuter);
+        ctx.beginPath();
+        const turns = 2.0;
+        const steps = 38;
+        for (let s = 0; s <= steps; s++) {
+          const t = (s / steps) * turns * Math.PI * 2;
+          const r = 0.7 + (s / steps) * 6.1;
+          const sx = Math.cos(t * e.side) * r;
+          const sy = Math.sin(t * e.side) * r;
+          if (s === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+      } else {
+        const safeRx = e.rx - 4.5;
+        const safeRy = (eyeMode === "squint" ? e.ry * 0.65 : e.ry) - 3.9;
+        let px = pupilDx * 0.76;
+        let py = eyeMode === "squint" ? 0.6 + pupilDy * 0.45 : pupilDy * 0.76;
+        const norm = Math.hypot(px / Math.max(1, safeRx), py / Math.max(1, safeRy));
+        if (norm > 1) {
+          px /= norm;
+          py /= norm;
+        }
+        ctx.fillStyle = PAL.pupil;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+
+      setupStroke(ctx, 2.25, PAL.outlineInner);
+      ctx.stroke(ep);
+
+      if (eyeMode === "squint") {
+        setupStroke(ctx, 2.5, PAL.outlineOuter);
+        ctx.beginPath();
+        ctx.moveTo(-e.rx * 1.03, -1.7);
+        ctx.bezierCurveTo(-e.rx * 0.45, -6.9, e.rx * 0.45, -6.9, e.rx * 1.03, -1.7);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // 8. Coral Cheek Blush Ovals
+  // =========================================================================
+  function drawCheekBlush(ctx, faceShiftX = 0, faceShiftY = 0, intensity = 1.0) {
+    ctx.save();
+    ctx.globalAlpha = intensity;
+    ctx.fillStyle = PAL.cheekBlush;
+
+    const by = -78.5 + faceShiftY;
+    const lx = -28.0 + faceShiftX * 0.85;
+    const rx = 28.0 + faceShiftX * 0.85;
+
+    ctx.beginPath();
+    ctx.ellipse(lx, by, 5.8 * (faceShiftX < 0 ? 0.80 : 1.0), 3.3, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(rx, by, 5.8 * (faceShiftX > 0 ? 0.80 : 1.0), 3.3, 0.06, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 9. Special State VFX (Strictly inside 192x208 cell safety margins!)
+  // =========================================================================
+  function drawFourPointStar(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, r);
+    ctx.quadraticCurveTo(0, 0, -r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, -r);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPsychicWaves(ctx, phase01, cx = 0, cy = -134) {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    for (let i = 0; i < 3; i++) {
+      const p = (phase01 + i / 3) % 1;
+      const rx = 13 + p * 32;
+      const ry = 4.2 + p * 8.2;
+      const yOff = -p * 4.0;
+      const alpha = Math.sin(p * Math.PI) * 0.92;
+      const color = i % 2 === 0 ? PAL.psyCyan : PAL.psyPurple;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.34;
+      setupStroke(ctx, 5.5 - p * 1.8, color);
+      ctx.beginPath();
+      ctx.ellipse(0, yOff, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha;
+      setupStroke(ctx, 2.3 - p * 0.6, color);
+      ctx.beginPath();
+      ctx.ellipse(0, yOff, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const tw = Math.sin(phase01 * Math.PI * 2);
+    drawFourPointStar(ctx, -42, -2 + tw * 2, 4.0, PAL.psyCyan);
+    drawFourPointStar(ctx, 43, -6 - tw * 2, 4.2, PAL.psyPurple);
+    drawFourPointStar(ctx, 31, 6 + tw * 1.5, 3.2, PAL.psyCore);
+
+    ctx.restore();
+  }
+
+  function drawDizzyStarsFX(ctx, frame) {
+    ctx.save();
+    const bob = Math.sin((frame / 8) * Math.PI * 2);
+    const rot = (frame / 8) * Math.PI * 2;
+
+    const stars = [
+      { x: -31, y: -130 + bob * 3.2, scale: 0.92, rDir: 1 },
+      { x: 32,  y: -128 - bob * 3.2, scale: 0.80, rDir: -1 }
+    ];
+
+    for (const st of stars) {
+      ctx.save();
+      ctx.translate(st.x, st.y);
+      ctx.rotate(rot * 0.5 * st.rDir);
+      ctx.scale(st.scale, st.scale);
+
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 6.5 : 3.0;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = PAL.starGold;
+      ctx.fill();
+      setupStroke(ctx, 1.9, PAL.outlineInner);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const side = frame % 2 === 0 ? -1 : 1;
+    ctx.save();
+    ctx.translate(side * 46, -108);
+    setupStroke(ctx, 1.6, PAL.outlineFine);
+    ctx.beginPath();
+    for (let s = 0; s <= 20; s++) {
+      const t = (s / 20) * Math.PI * 3.0;
+      const r = 1.0 + (s / 20) * 4.2;
+      const x = Math.cos(t) * r;
+      const y = Math.sin(t) * r;
+      if (s === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawQuestionMark(ctx, x, y, bobY = 0) {
+    ctx.save();
+    ctx.translate(x, y + bobY);
+    ctx.rotate(-0.14);
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    const drawHook = () => {
+      ctx.beginPath();
+      ctx.moveTo(-5.2, -8.5);
+      ctx.bezierCurveTo(-5.2, -15.2, 6.4, -15.2, 6.4, -8.4);
+      ctx.bezierCurveTo(6.4, -4.0, 0, -3.6, 0, 0.8);
+    };
+
+    ctx.strokeStyle = PAL.outlineOuter;
+    ctx.lineWidth = 7.2;
+    drawHook();
+    ctx.stroke();
+
+    ctx.strokeStyle = PAL.bodyMain;
+    ctx.lineWidth = 3.6;
+    drawHook();
+    ctx.stroke();
+
+    ctx.strokeStyle = PAL.bodyHi;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0.5, -11.6, 3.0, Math.PI * 1.1, Math.PI * 1.85);
+    ctx.stroke();
+
+    ctx.fillStyle = PAL.outlineOuter;
+    ctx.beginPath();
+    ctx.arc(0, 7.6, 3.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = PAL.bodyMain;
+    ctx.beginPath();
+    ctx.arc(0, 7.6, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawThoughtBubble(ctx, x, y, activeDot = 0) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    const trail = [
+      { cx: -15, cy: 14, r: 2.8 },
+      { cx: -9.5, cy: 8.5, r: 4.0 }
+    ];
+    for (const t of trail) {
+      ctx.fillStyle = PAL.eyeWhite;
+      ctx.beginPath();
+      ctx.arc(t.cx, t.cy, t.r, 0, Math.PI * 2);
+      ctx.fill();
+      setupStroke(ctx, 2.0, PAL.outlineInner);
+      ctx.stroke();
+    }
+
+    const bp = new Path2D();
+    bp.roundRect(-14, -11, 31, 18.5, 9.2);
+    ctx.fillStyle = PAL.eyeWhite;
+    ctx.fill(bp);
+
+    ctx.save();
+    ctx.clip(bp);
+    ctx.fillStyle = PAL.billMain;
+    ctx.fillRect(-15, 4.2, 34, 5);
+    ctx.restore();
+
+    setupStroke(ctx, 2.2, PAL.outlineInner);
+    ctx.stroke(bp);
+
+    for (let d = 0; d < 3; d++) {
+      const dy = d === activeDot % 3 ? -2.9 : -1.2;
+      ctx.fillStyle = d === activeDot % 3 ? PAL.outlineOuter : "#9A7B62";
+      ctx.beginPath();
+      ctx.arc(-6.2 + d * 8.2, dy, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // Offscreen Buffers for Uniform 1px Anti-Bleed Warm Rim Halo
+  // =========================================================================
+  const charCanvas = document.createElement("canvas");
+  charCanvas.width = CELL_W;
+  charCanvas.height = CELL_H;
+  const charCtx = charCanvas.getContext("2d");
+
+  const haloCanvas = document.createElement("canvas");
+  haloCanvas.width = CELL_W;
+  haloCanvas.height = CELL_H;
+  const haloCtx = haloCanvas.getContext("2d");
+
+  // =========================================================================
+  // Master Psyduck Cell Renderer (192x208 cell at col, row)
+  // =========================================================================
+  function renderPsyduckCell(sheetCtx, col, row, spec) {
+    charCtx.clearRect(0, 0, CELL_W, CELL_H);
+    haloCtx.clearRect(0, 0, CELL_W, CELL_H);
+
+    const cx = CELL_W / 2 + (spec.offsetX || 0);
+    const liftY = spec.liftY || 0;
+    const scaleX = spec.scaleX || 1.0;
+    const scaleY = spec.scaleY || 1.0;
+    const bodyTiltDeg = spec.bodyTiltDeg || 0;
+    const breatheW = spec.breatheW || 0;
+    const headShiftX = spec.headShiftX || 0;
+    const faceShiftX = spec.faceShiftX !== undefined ? spec.faceShiftX : headShiftX;
+    const faceShiftY = spec.faceShiftY || 0;
+
+    charCtx.save();
+
+    // 1) Sturdy visible 3-toed webbed feet planted cleanly at GROUND_Y (185) + liftY
+    const footBaseY = GROUND_Y - 5.2 + liftY;
+    const leftFoot = Object.assign({ dx: -20.5, dy: 0, angle: 7 }, spec.leftFoot || {});
+    const rightFoot = Object.assign({ dx: 20.5, dy: 0, angle: -7 }, spec.rightFoot || {});
+
+    drawWebbedFoot(charCtx, cx + leftFoot.dx, footBaseY + leftFoot.dy, leftFoot.angle, 1, 1);
+    drawWebbedFoot(charCtx, cx + rightFoot.dx, footBaseY + rightFoot.dy, rightFoot.angle, 1, 1);
+
+    // 2) Torso space pivoted at lower belly base (cx, GROUND_Y - 12 = 173 + liftY)
+    const pivotY = GROUND_Y - 12 + liftY;
+    charCtx.translate(cx, pivotY);
+    charCtx.rotate((bodyTiltDeg * Math.PI) / 180);
+    charCtx.scale(scaleX, scaleY);
+
+    // Perky duck tail peeking behind hip
+    const tailSide = spec.tailSide !== undefined ? spec.tailSide : 1;
+    drawTail(charCtx, tailSide, spec.tailWagDeg || 0);
+
+    const leftArm = spec.leftArm || { pose: "down", param: 0 };
+    const rightArm = spec.rightArm || { pose: "down", param: 0 };
+
+    // 3) Fig.2 Q-Plush Pear Body + Warm Peach-Amber Hue-Shifted Cel Shading
+    const pear = buildPlushPearPath(breatheW, headShiftX);
+    charCtx.fillStyle = PAL.bodyMain;
+    charCtx.fill(pear);
+
+    charCtx.save();
+    charCtx.clip(pear);
+
+    charCtx.fillStyle = PAL.bodyHi;
+    charCtx.beginPath();
+    charCtx.moveTo(-31 + headShiftX, -102);
+    charCtx.bezierCurveTo(-19 + headShiftX, -120.5, 7 + headShiftX, -122.0, 22 + headShiftX, -112);
+    charCtx.bezierCurveTo(6 + headShiftX, -116, -16 + headShiftX, -112, -27 + headShiftX, -96);
+    charCtx.closePath();
+    charCtx.fill();
+
+    charCtx.fillStyle = PAL.bodyShadow;
+    charCtx.beginPath();
+    charCtx.moveTo(-48, -14);
+    charCtx.bezierCurveTo(-20, 0.5, 22, -2.5, 36, -34);
+    charCtx.bezierCurveTo(40.5, -45, 40.5, -62, 35.5 + headShiftX * 0.4, -72);
+    charCtx.lineTo(52, -72);
+    charCtx.lineTo(52, 10);
+    charCtx.lineTo(-52, 10);
+    charCtx.closePath();
+    charCtx.fill();
+
+    drawCheekBlush(charCtx, faceShiftX, faceShiftY, spec.blushAlpha !== undefined ? spec.blushAlpha : 1.0);
+
+    charCtx.restore();
+
+    setupStroke(charCtx, 2.95, PAL.outlineOuter);
+    charCtx.stroke(pear);
+
+    // 4) Three rounded feather crown tufts
+    drawCrownHairs(
+      charCtx,
+      headShiftX + faceShiftX * 0.15,
+      -122.5,
+      spec.hairSwayDeg || 0,
+      spec.hairMode || "normal"
+    );
+
+    // 5) Side/shoulder-merged wing poses ("down", "wave", "belly", "headache")
+    if (leftArm.pose !== "chin") {
+      drawFlipperArm(charCtx, -1, leftArm.pose, leftArm.param || 0, headShiftX);
+    }
+    if (rightArm.pose !== "chin") {
+      drawFlipperArm(charCtx, 1, rightArm.pose, rightArm.param || 0, headShiftX);
+    }
+
+    // 6) Expressive Kawaii Eyes
+    drawEyes(charCtx, {
+      faceShiftX,
+      faceShiftY,
+      eyeMode: spec.eyeMode || "normal",
+      pupilDx: spec.pupilDx || 0,
+      pupilDy: spec.pupilDy || 0
+    });
+
+    // 7) Under-bill thoughtful wing ("chin") drawn BEFORE duck bill so bill overlaps cleanly
+    if (leftArm.pose === "chin") {
+      drawFlipperArm(charCtx, -1, "chin", leftArm.param || 0, headShiftX);
+    }
+    if (rightArm.pose === "chin") {
+      drawFlipperArm(charCtx, 1, "chin", rightArm.param || 0, headShiftX);
+    }
+
+    // 8) Signature Fig.2 Omega-Cushion 3D Duck Bill
+    drawDuckBill(charCtx, faceShiftX, faceShiftY, spec.mouthOpen || 0);
+
+    // 9) Torso-space VFX
+    if (spec.psychicPhase !== undefined) {
+      drawPsychicWaves(charCtx, spec.psychicPhase, headShiftX, -134);
+    }
+    if (spec.dizzyFrame !== undefined) {
+      drawDizzyStarsFX(charCtx, spec.dizzyFrame);
+    }
+
+    charCtx.restore();
+
+    // 10) Floating cell-space UI markers
+    if (spec.questionBobY !== undefined) {
+      drawQuestionMark(charCtx, cx - 29, 32, spec.questionBobY);
+    }
+    if (spec.thoughtDot !== undefined) {
+      drawThoughtBubble(charCtx, 148, 42, spec.thoughtDot);
+    }
+
+    // 11) Generate crisp 1px outer warm-white anti-bleed halo
+    const offsets = [
+      [-1, 0], [1, 0], [0, -1], [0, 1],
+      [-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]
+    ];
+    for (const [ox, oy] of offsets) {
+      haloCtx.drawImage(charCanvas, ox, oy);
+    }
+    haloCtx.globalCompositeOperation = "source-in";
+    haloCtx.fillStyle = PAL.rimHalo;
+    haloCtx.fillRect(0, 0, CELL_W, CELL_H);
+    haloCtx.globalCompositeOperation = "destination-out";
+    haloCtx.drawImage(charCanvas, 0, 0);
+    haloCtx.globalCompositeOperation = "source-over";
+
+    // 12) Composite into target cell with strict 2px inner safety clip
+    const destX = col * CELL_W;
+    const destY = row * CELL_H;
+
+    sheetCtx.save();
+    sheetCtx.beginPath();
+    sheetCtx.rect(destX + 2, destY + 2, CELL_W - 4, CELL_H - 4);
+    sheetCtx.clip();
+
+    const shScale = spec.shadowScale !== undefined ? spec.shadowScale : 1.0;
+    const shAlpha = spec.shadowAlpha !== undefined ? spec.shadowAlpha : 1.0;
+    sheetCtx.save();
+    sheetCtx.globalAlpha = shAlpha;
+    sheetCtx.fillStyle = PAL.groundShadow;
+    sheetCtx.beginPath();
+    sheetCtx.ellipse(
+      destX + CELL_W / 2 + (spec.offsetX || 0) * 0.7,
+      destY + GROUND_Y + 2,
+      42 * shScale,
+      7.4 * shScale,
+      0,
+      0,
+      Math.PI * 2
+    );
+    sheetCtx.fill();
+    sheetCtx.restore();
+
+    sheetCtx.save();
+    sheetCtx.globalAlpha = PAL.rimAlpha;
+    sheetCtx.drawImage(haloCanvas, destX, destY);
+    sheetCtx.restore();
+
+    sheetCtx.drawImage(charCanvas, destX, destY);
+
+    sheetCtx.restore();
+  }
+
+  // Canonical neutral pose (100% locked across Row 0 Col 6 AND Row 9-10 16-direction Gaze!)
+  function neutralSpec(extra = {}) {
+    return Object.assign(
+      {
+        offsetX: 0,
+        liftY: 0,
+        scaleX: 1.0,
+        scaleY: 1.0,
+        bodyTiltDeg: 0,
+        breatheW: 0,
+        headShiftX: 0,
+        faceShiftX: 0,
+        faceShiftY: 0,
+        hairSwayDeg: 0,
+        hairMode: "normal",
+        eyeMode: "normal",
+        pupilDx: 0,
+        pupilDy: 0,
+        mouthOpen: 0,
+        blushAlpha: 1.0,
+        leftArm: { pose: "down", param: 0 },
+        rightArm: { pose: "down", param: 0 },
+        leftFoot: { dx: -20.5, dy: 0, angle: 7 },
+        rightFoot: { dx: 20.5, dy: 0, angle: -7 },
+        tailSide: 1,
+        tailWagDeg: 0,
+        shadowScale: 1.0,
+        shadowAlpha: 1.0
+      },
+      extra
+    );
+  }
+
+  // =========================================================================
+  // Render Full 1536x2288 Spritesheet (8 cols x 11 rows)
+  // =========================================================================
+  const sheetCanvas = document.getElementById("sheetCanvas");
+  const sheetCtx = sheetCanvas.getContext("2d");
+  sheetCtx.clearRect(0, 0, sheetCanvas.width, sheetCanvas.height);
+
+  // Row 0: idle (6 gentle plush-breathing frames col 0..5 + strict neutral baseline at col 6)
+  for (let f = 0; f < 6; f++) {
+    const theta = (f / 6) * Math.PI * 2;
+    const s = Math.sin(theta);
+    const sLag = Math.sin(theta - 0.85);
+    renderPsyduckCell(
+      sheetCtx,
+      f,
+      0,
+      neutralSpec({
+        scaleX: 1.0 + s * 0.014,
+        scaleY: 1.0 - s * 0.014,
+        breatheW: s * 1.3,
+        hairSwayDeg: sLag * 4.5,
+        tailWagDeg: s * 5.5,
+        eyeMode: f === 2 ? "blink" : "normal",
+        leftArm: { pose: "down", param: s * 2.5 },
+        rightArm: { pose: "down", param: s * 2.5 }
+      })
+    );
+  }
+  // Row 0 Col 6: Locked Neutral Gaze Baseline
+  renderPsyduckCell(sheetCtx, 6, 0, neutralSpec());
+
+  // Helper for Row 1 (running-right) & Row 2 (running-left) — Fig.2 Middle View 3/4 Waddle
+  function buildWaddleRunSpec(f, dir) {
+    const theta = (f / 8) * Math.PI * 2;
+    const stride = Math.sin(theta);
+    const bounce = -Math.abs(Math.sin(theta)) * 3.5;
+    const tilt = stride * 5.5;
+    const liftL = Math.max(0, stride) * -8.5;
+    const liftR = Math.max(0, -stride) * -8.5;
+
+    return neutralSpec({
+      offsetX: dir * 2,
+      liftY: bounce,
+      bodyTiltDeg: tilt,
+      headShiftX: dir * 4.8,
+      faceShiftX: dir * 8.4,
+      pupilDx: dir * 2.4,
+      hairSwayDeg: -dir * 6.0 + stride * 4.0,
+      tailSide: -dir,
+      tailWagDeg: stride * 11,
+      leftArm: { pose: "down", param: 16 - stride * 11 },
+      rightArm: { pose: "down", param: 16 + stride * 11 },
+      leftFoot: {
+        dx: -19.5 + stride * 5.5 * dir,
+        dy: liftL - bounce,
+        angle: 7 + liftL * 2.0 * dir
+      },
+      rightFoot: {
+        dx: 19.5 - stride * 5.5 * dir,
+        dy: liftR - bounce,
+        angle: -7 + liftR * 2.0 * dir
+      },
+      shadowScale: 0.98
+    });
+  }
+
+  // Row 1: running-right (8 frames)
+  for (let f = 0; f < 8; f++) {
+    renderPsyduckCell(sheetCtx, f, 1, buildWaddleRunSpec(f, 1));
+  }
+
+  // Row 2: running-left (8 frames)
+  for (let f = 0; f < 8; f++) {
+    renderPsyduckCell(sheetCtx, f, 2, buildWaddleRunSpec(f, -1));
+  }
+
+  // Row 3: waving (4 frames)
+  {
+    const waveAngles = [-14, 16, -10, 5];
+    const bodyT = [-2.4, 2.4, -1.4, 0];
+    const sy = [1.015, 0.985, 1.015, 1.0];
+    const mouth = [0.65, 0.85, 0.70, 0.30];
+    for (let f = 0; f < 4; f++) {
+      renderPsyduckCell(
+        sheetCtx,
+        f,
+        3,
+        neutralSpec({
+          scaleX: 2 - sy[f],
+          scaleY: sy[f],
+          bodyTiltDeg: bodyT[f],
+          hairSwayDeg: -bodyT[f] * 2.2,
+          eyeMode: "happy",
+          mouthOpen: mouth[f],
+          blushAlpha: 1.2,
+          leftArm: { pose: "down", param: 8 },
+          rightArm: { pose: "wave", param: waveAngles[f] },
+          tailWagDeg: f % 2 === 0 ? 9 : -7
+        })
+      );
+    }
+  }
+
+  // Row 4: jumping (5 frames)
+  {
+    const jumpFrames = [
+      { liftY: 0,   sx: 1.05, sy: 0.93, armL: 22, armR: 22, eye: "normal", mouth: 0.0,  footDy: 0,  footAng: 9,  shS: 1.05, shA: 1.0,  hair: -3 },
+      { liftY: -10, sx: 0.96, sy: 1.04, armL: 44, armR: 44, eye: "happy",  mouth: 0.65, footDy: 2,  footAng: 17, shS: 0.76, shA: 0.76, hair: -6 },
+      { liftY: -18, sx: 0.98, sy: 1.02, armL: 58, armR: 58, eye: "happy",  mouth: 0.90, footDy: -2, footAng: 22, shS: 0.55, shA: 0.55, hair: 4 },
+      { liftY: -9,  sx: 0.97, sy: 1.03, armL: 36, armR: 36, eye: "happy",  mouth: 0.45, footDy: 2,  footAng: 14, shS: 0.78, shA: 0.78, hair: 7 },
+      { liftY: 0,   sx: 1.04, sy: 0.95, armL: 14, armR: 14, eye: "normal", mouth: 0.0,  footDy: 0,  footAng: 9,  shS: 1.04, shA: 1.0,  hair: -2 }
+    ];
+    for (let f = 0; f < 5; f++) {
+      const jf = jumpFrames[f];
+      renderPsyduckCell(
+        sheetCtx,
+        f,
+        4,
+        neutralSpec({
+          liftY: jf.liftY,
+          scaleX: jf.sx,
+          scaleY: jf.sy,
+          eyeMode: jf.eye,
+          mouthOpen: jf.mouth,
+          blushAlpha: jf.eye === "happy" ? 1.2 : 1.0,
+          hairSwayDeg: jf.hair,
+          leftArm: { pose: "down", param: jf.armL },
+          rightArm: { pose: "down", param: jf.armR },
+          leftFoot: { dx: -20, dy: jf.footDy, angle: jf.footAng },
+          rightFoot: { dx: 20, dy: jf.footDy, angle: -jf.footAng },
+          shadowScale: jf.shS,
+          shadowAlpha: jf.shA
+        })
+      );
+    }
+  }
+
+  // Row 5: failed (8 frames)
+  for (let f = 0; f < 8; f++) {
+    const shakeX = (f % 2 === 0 ? -1.8 : 1.8) * (f === 7 ? 0.5 : 1);
+    renderPsyduckCell(
+      sheetCtx,
+      f,
+      5,
+      neutralSpec({
+        offsetX: shakeX,
+        scaleX: 1.04,
+        scaleY: 0.95,
+        bodyTiltDeg: f % 2 === 0 ? -1.6 : 1.6,
+        hairMode: "frizz",
+        hairSwayDeg: f % 2 === 0 ? -3.5 : 3.5,
+        eyeMode: "dizzy",
+        mouthOpen: 0,
+        leftArm: { pose: "headache", param: f % 2 === 0 ? -2 : 2 },
+        rightArm: { pose: "headache", param: f % 2 === 0 ? 2 : -2 },
+        leftFoot: { dx: -21.5, dy: 0, angle: 12 },
+        rightFoot: { dx: 21.5, dy: 0, angle: -12 },
+        dizzyFrame: f,
+        shadowScale: 1.04
+      })
+    );
+  }
+
+  // Row 6: waiting (6 frames)
+  for (let f = 0; f < 6; f++) {
+    const theta = (f / 6) * Math.PI * 2;
+    const rock = Math.sin(theta);
+    renderPsyduckCell(
+      sheetCtx,
+      f,
+      6,
+      neutralSpec({
+        bodyTiltDeg: 8.0 + rock * 2.8,
+        headShiftX: 2.5 + rock * 1.2,
+        faceShiftX: 2.0 + rock * 1.0,
+        pupilDx: -1.2,
+        pupilDy: -1.8,
+        blushAlpha: 1.15,
+        hairSwayDeg: 5 + Math.sin(theta - 0.8) * 4.5,
+        leftArm: { pose: "down", param: 18 + rock * 4 },
+        rightArm: { pose: "down", param: 10 - rock * 3 },
+        questionBobY: Math.sin(theta) * 2.6
+      })
+    );
+  }
+
+  // Row 7: running (6 frames)
+  for (let f = 0; f < 6; f++) {
+    const tremor = f % 2 === 0 ? -1 : 1;
+    renderPsyduckCell(
+      sheetCtx,
+      f,
+      7,
+      neutralSpec({
+        offsetX: tremor,
+        scaleX: 1.015,
+        scaleY: 0.985,
+        eyeMode: "psychic",
+        blushAlpha: 1.25,
+        hairSwayDeg: tremor * 3.2,
+        leftArm: { pose: "headache", param: tremor * 1.2 },
+        rightArm: { pose: "headache", param: -tremor * 1.2 },
+        psychicPhase: f / 6
+      })
+    );
+  }
+
+  // Row 8: review (6 frames)
+  for (let f = 0; f < 6; f++) {
+    const theta = (f / 6) * Math.PI * 2;
+    const subtle = Math.sin(theta);
+    renderPsyduckCell(
+      sheetCtx,
+      f,
+      8,
+      neutralSpec({
+        bodyTiltDeg: -5.5 + subtle * 1.0,
+        headShiftX: -2.0,
+        faceShiftX: -1.5,
+        eyeMode: "squint",
+        pupilDx: 2.6,
+        pupilDy: -1.5,
+        hairSwayDeg: -4.5 + subtle * 2.2,
+        leftArm: { pose: "chin", param: subtle * 1.5 },
+        rightArm: { pose: "belly" },
+        thoughtDot: Math.floor(f / 2)
+      })
+    );
+  }
+
+  // Row 9 & Row 10: 16-direction gaze (100% locked neutral body & bill from Row 0 Col 6; ONLY pinpoint pupils shift!)
+  for (let idx = 0; idx < 16; idx++) {
+    const deg = idx * 22.5;
+    const rad = (deg * Math.PI) / 180;
+    const vx = Math.sin(rad);
+    const vy = -Math.cos(rad);
+    const row = idx < 8 ? 9 : 10;
+    const col = idx % 8;
+    renderPsyduckCell(
+      sheetCtx,
+      col,
+      row,
+      neutralSpec({
+        pupilDx: vx * 5.2,
+        pupilDy: vy * 4.6
+      })
+    );
+  }
+
+  // =========================================================================
+  // Build High-Contrast Visual QA Preview Sheet (1920x2820)
+  // =========================================================================
+  const prevCanvas = document.getElementById("previewCanvas");
+  const pctx = prevCanvas.getContext("2d");
+
+  pctx.fillStyle = "#181920";
+  pctx.fillRect(0, 0, prevCanvas.width, prevCanvas.height);
+
+  pctx.fillStyle = "#FFDA5A";
+  pctx.font = "bold 24px system-ui, sans-serif";
+  pctx.fillText("Psyduck Codex v3 Q-Plush QA Sheet — 1536x2288 (8x11, 192x208/cell) + 2x Hero Close-Ups", 28, 38);
+
+  const heroes = [
+    { label: "idle / neutral (R0 C6)", col: 6, row: 0 },
+    { label: "running / psychic > < (R7 C2)", col: 2, row: 7 },
+    { label: "running-right 3/4 (R1 C1)", col: 1, row: 1 },
+    { label: "review / thought (R8 C2)", col: 2, row: 8 },
+    { label: "waiting / curious ? (R6 C1)", col: 1, row: 6 },
+    { label: "failed / dizzy @ @ (R5 C1)", col: 1, row: 5 },
+    { label: "waving / happy ^ ^ (R3 C1)", col: 1, row: 3 },
+    { label: "jumping apex (R4 C2)", col: 2, row: 4 }
+  ];
+
+  const heroY0 = 70;
+  const zScale = 2.0;
+  const zw = CELL_W * zScale;
+  const zh = CELL_H * zScale;
+
+  for (let i = 0; i < heroes.length; i++) {
+    const h = heroes[i];
+    const hc = i % 4;
+    const hr = Math.floor(i / 4);
+    const hx = 48 + hc * (zw + 88);
+    const hy = heroY0 + hr * (zh + 44);
+
+    for (let cy = 0; cy < zh; cy += 16) {
+      for (let cx2 = 0; cx2 < zw; cx2 += 16) {
+        const even = ((cx2 / 16) + (cy / 16)) % 2 === 0;
+        if (cx2 < zw / 2) {
+          pctx.fillStyle = even ? "#1d2029" : "#262a36";
+        } else {
+          pctx.fillStyle = even ? "#dde2eb" : "#f0f3f8";
+        }
+        pctx.fillRect(hx + cx2, hy + cy, 16, 16);
+      }
+    }
+
+    pctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+    pctx.lineWidth = 1.5;
+    pctx.beginPath();
+    pctx.moveTo(hx, hy + GROUND_Y * zScale);
+    pctx.lineTo(hx + zw, hy + GROUND_Y * zScale);
+    pctx.stroke();
+
+    pctx.drawImage(
+      sheetCanvas,
+      h.col * CELL_W,
+      h.row * CELL_H,
+      CELL_W,
+      CELL_H,
+      hx,
+      hy,
+      zw,
+      zh
+    );
+
+    pctx.strokeStyle = "#FFDA5A";
+    pctx.lineWidth = 2;
+    pctx.strokeRect(hx, hy, zw, zh);
+
+    pctx.fillStyle = "#ffffff";
+    pctx.font = "bold 16px system-ui, sans-serif";
+    pctx.fillText(h.label + " [2x]", hx + 6, hy - 8);
+  }
+
+  const atlasScale = 0.78;
+  const aw = sheetCanvas.width * atlasScale;
+  const ah = sheetCanvas.height * atlasScale;
+  const ax = 220;
+  const ay = 985;
+
+  const rowNames = [
+    "R0: idle (6f + C6 neutral)",
+    "R1: running-right (8f)",
+    "R2: running-left (8f)",
+    "R3: waving (4f)",
+    "R4: jumping (5f)",
+    "R5: failed (8f)",
+    "R6: waiting (6f)",
+    "R7: running / psychic (6f)",
+    "R8: review (6f)",
+    "R9: gaze 0°..157.5°",
+    "R10: gaze 180°..337.5°"
+  ];
+
+  for (let cy = 0; cy < ah; cy += 16) {
+    for (let cx2 = 0; cx2 < aw; cx2 += 16) {
+      const even = (Math.floor(cx2 / 16) + Math.floor(cy / 16)) % 2 === 0;
+      pctx.fillStyle = even ? "#232733" : "#2d3242";
+      pctx.fillRect(ax + cx2, ay + cy, Math.min(16, aw - cx2), Math.min(16, ah - cy));
+    }
+  }
+
+  pctx.drawImage(sheetCanvas, 0, 0, sheetCanvas.width, sheetCanvas.height, ax, ay, aw, ah);
+
+  for (let r = 0; r <= ROWS; r++) {
+    const ly = ay + r * CELL_H * atlasScale;
+    pctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    pctx.lineWidth = 1;
+    pctx.beginPath();
+    pctx.moveTo(ax, ly);
+    pctx.lineTo(ax + aw, ly);
+    pctx.stroke();
+
+    if (r < ROWS) {
+      const gy = ay + (r * CELL_H + GROUND_Y) * atlasScale;
+      pctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+      pctx.beginPath();
+      pctx.moveTo(ax, gy);
+      pctx.lineTo(ax + aw, gy);
+      pctx.stroke();
+
+      pctx.fillStyle = "#e2e8f0";
+      pctx.font = "14px system-ui, sans-serif";
+      pctx.fillText(rowNames[r], 16, ly + 88);
+    }
+  }
+  for (let c = 0; c <= COLS; c++) {
+    const lx = ax + c * CELL_W * atlasScale;
+    pctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    pctx.lineWidth = 1;
+    pctx.beginPath();
+    pctx.moveTo(lx, ay);
+    pctx.lineTo(lx, ay + ah);
+    pctx.stroke();
+  }
+
+  // Upload Base64 PNGs back to PowerShell loopback server (generate-psyduck-pet.ps1)
+  const payload = JSON.stringify({
+    spritesheet: sheetCanvas.toDataURL("image/png"),
+    preview: prevCanvas.toDataURL("image/png")
+  });
+
+  if (typeof window.__CAPTURE_PAYLOAD__ === "function") {
+    window.__CAPTURE_PAYLOAD__(payload);
+    document.title = "DONE";
+    return;
+  }
+
+  fetch("/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: payload
+  })
+    .then(() => {
+      document.title = "DONE";
+    })
+    .catch((err) => {
+      document.title = "ERROR:" + err;
+    });
+})();
+</script>
+</body>
+</html>

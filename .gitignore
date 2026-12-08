@@ -1,0 +1,23 @@
+# Runtime secrets & live state (NEVER commit)
+relay-token.txt
+*.log
+*.log.*
+*.pid
+status.json
+supervisor.lock
+runtimes/
+
+# Large binaries & build artifacts
+*.exe
+*.dll
+*.zip
+*.tar.gz
+backups/
+*.tmp
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

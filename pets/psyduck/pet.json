@@ -1,0 +1,7 @@
+{
+    "id": "psyduck",
+    "displayName": "Psyduck",
+    "description": "Hand-drawn cel-shaded illustrated Psyduck desktop companion (Codex v5: 70-deg side-profile 4-key walk, multi-key animations, hand-drawn FX, 1536x2288 RGBA PNG).",
+    "spriteVersionNumber": 2,
+    "spritesheetPath": "spritesheet.png"
+}
