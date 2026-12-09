@@ -1126,8 +1126,8 @@ class RemotePetBridge {
   #focusRemainingMinutes(f: FocusState, now = Date.now()): number {
     const unit = focusMinuteMs();
     const remMs = Math.max(0, f.endsAt - now);
-    if (remMs <= unit) return 1;
-    return Math.max(1, Math.floor(remMs / unit));
+    // Round up, so a fresh 25-minute focus reads "还剩 25 分" rather than 24.
+    return Math.max(1, Math.ceil(remMs / unit));
   }
 
   #focusTitle(f: FocusState, now = Date.now()): string {

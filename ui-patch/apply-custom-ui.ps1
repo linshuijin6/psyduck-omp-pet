@@ -413,7 +413,9 @@ $foundCsp = [Text.Encoding]::ASCII.GetString($patched, 20308251, $origCsp.Length
 if ($foundCsp -ne $origCsp) {
     throw "Unexpected CSP bytes at offset 20308251; aborting patch."
 }
-$newCsp = ("default-src 'self' data: blob: ipc: http://ipc.localhost http://127.0.0.1:*; script-src 'self' http://127.0.0.1:*").PadRight($origCsp.Length, ' ')
+# Scripts are allowed only from the app itself and the relay port that serves skin.js (not any localhost port).
+$newCsp = ("default-src 'self' data: blob: ipc: http://ipc.localhost http://127.0.0.1:*; script-src 'self' http://127.0.0.1:18923").PadRight($origCsp.Length, ' ')
+if ($newCsp.Length -ne $origCsp.Length) { throw "New CSP longer than the original slot; aborting patch." }
 [Array]::Copy([Text.Encoding]::ASCII.GetBytes($newCsp), 0, $patched, 20308251, $origCsp.Length)
 
 # Compute SHA256 of patched binary and deploy to content-addressed <12-hex> runtime slot!
