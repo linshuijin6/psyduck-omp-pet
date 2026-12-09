@@ -199,7 +199,7 @@ mustReplace(
 // (c) Show live MM:SS timer OR status tag (DONE / ERR / RETRY / WAIT / REVIEW) in top-right #bubble-elapsed
 mustReplace(
   `function Be(){Te(Lt,D);for(const[t,e]of H.entries()){const n=ve.querySelector(\`[data-index="\${t}"] time\`);n&&Te(n,e)}}`,
-  `function Be(){if(D){const n=D.startedAt,i=!!(n&&D.expiresAt===null);if(i){Lt.hidden=!1;Lt.textContent=Ct(n)}else{const tg={completed:"DONE",success:"DONE",error:"ERR",approval:"WAIT",retry:"RETRY",review:"REVIEW"}[m.dataset.kind]??"";Lt.hidden=!tg;Lt.textContent=tg}}else{Lt.hidden=!0}for(const[t,e]of H.entries()){const n=ve.querySelector(\`[data-index="\${t}"] time\`);n&&Te(n,e)}}`,
+  `function Be(){if(D){const n=D.startedAt,i=!!(n&&D.expiresAt===null&&m.dataset.kind!=="say");if(i){Lt.hidden=!1;Lt.textContent=Ct(n)}else{const tg={completed:"DONE",success:"DONE",error:"ERR",approval:"WAIT",retry:"RETRY",review:"REVIEW"}[m.dataset.kind]??"";Lt.hidden=!tg;Lt.textContent=tg}}else{Lt.hidden=!0}for(const[t,e]of H.entries()){const n=ve.querySelector(\`[data-index="\${t}"] time\`);n&&Te(n,e)}}`,
   "top-right timer/tag badge"
 );
 
@@ -210,7 +210,7 @@ const targetRenderBubble =
   'Et.textContent=i[t.kind]??"\u8fdb\u884c\u4e2d"';
 
 const replRenderBubble =
-  'const k2=(t.kind==="info"&&(S?.state.animation==="review"||/\u5ba1\u67e5|\u4e0a\u4e0b\u6587|review/i.test(t.title)))?"review":t.kind,' +
+  'const k2=t.id?.startsWith("companion")?"say":(t.kind==="info"&&(S?.state.animation==="review"||/\u5ba1\u67e5|\u4e0a\u4e0b\u6587|review/i.test(t.title)))?"review":t.kind,' +
   'fb={completed:"\u4efb\u52a1\u6267\u884c\u5b8c\u6bd5 \u00b7 \u70b9\u51fb\u8fd4\u56de OMP \u7ec8\u7aef",success:"\u64cd\u4f5c\u5df2\u5b8c\u6210",error:"\u5de5\u5177\u8fd4\u56de\u9519\u8bef \u00b7 \u8bf7\u68c0\u67e5\u8f93\u51fa",approval:"\u8bf7\u6c42\u6267\u884c\u64cd\u4f5c \u00b7 \u7b49\u5f85\u7ec8\u7aef\u786e\u8ba4",retry:"\u8fde\u63a5\u77ed\u6682\u6ce2\u52a8 \u00b7 \u6b63\u5728\u81ea\u52a8\u91cd\u8bd5"}[k2]??"";' +
   'Dt.textContent=t.title;const dt2=t.detail||fb;re.textContent=dt2;re.hidden=!dt2;m.dataset.kind=k2';
 
@@ -302,7 +302,12 @@ const roamCode = `const rm={on:localStorage.getItem("ompPetRoam")!=="0",ms:(()=>
 `function rmRest(){if(!rmCan()){rmStop(!1);return}rm.m="rest";rm.a=rm.g=null;_();const ms=(8+Math.random()*8)*1e3;if(Math.random()<.4&&F?.lookDirections?.length){rm.z=setTimeout(()=>{if(!rmCan()||rm.m!=="rest")return;const a0=Math.random()*360,sp=(Math.random()<.5?-1:1)*(90+Math.random()*90),t0=performance.now();function gs(nw){if(!rmCan()||rm.m!=="rest")return;const p=Math.min(1,(nw-t0)/2500),ez=p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2,ag=Math.round((((a0+sp*ez)%360+360)%360)/22.5)*22.5%360;if(ag!==rm.g){rm.g=ag;_()}if(p<1)rm.f=requestAnimationFrame(gs);else{rm.f=0;rm.g=null;_()}}rm.f=requestAnimationFrame(gs)},1200+Math.random()*Math.max(500,ms-4200))}rm.t=setTimeout(()=>{rm.z&&clearTimeout(rm.z);rm.f&&cancelAnimationFrame(rm.f);rm.z=rm.f=0;rm.g=null;if(!rmCan()){rmStop(!1);return}if(rm.c>=rm.e){rm.c=0;rm.e=3+(Math.random()<.5?0:1);rmEgg()}else rmCool()},ms)}` +
 `function rmEgg(){if(!rmCan()){rmStop(!1);return}rm.m="egg";rm.a=Math.random()<.5?"waiting":"waving";rm.g=null;ae="";_();rm.t=setTimeout(()=>{rm.a=null;_();rmCool()},1800)}` +
 `let fl=!1;async function flp(){try{const[p,mo]=await Promise.all([ke.outerPosition(),r("plugin:window|current_monitor")]);if(!mo)return;const d=mo.scaleFactor||1,w=mo.workArea||mo,o=(innerWidth-208)*d,px=p.x+(fl?o:0),n=px+506*d>w.position.x+w.size.width&&px-300*d>=w.position.x;if(n!==fl){fl=n;document.body.classList.toggle("fl",n);await xt(new k(Math.round(px-(n?o:0)),p.y))}}catch{}}` +
-`function rmCool(){if(!rmCan()){rmStop(!1);return}rm.m="cool";rm.a=rm.g=null;_();rm.t=setTimeout(rmWalk,(15+Math.random()*20)*1e3)}`;
+`function rmCool(){if(!rmCan()){rmStop(!1);return}rm.m="cool";rm.a=rm.g=null;_();rm.t=setTimeout(rmWalk,(15+Math.random()*20)*1e3)}` +
+// (g) Skin loader: the full skin (CSS + interactions) is served by the local relay from ~/.omp/omp-pet/skin,
+// so it is not bound by this patch's byte budget. CSS goes in as a constructed stylesheet; JS runs as an
+// inline script carrying the page's CSP nonce. window.P is the small API the skin script may use.
+`window.P={play:a=>U({action:"play",animation:a}),get s(){return S?.state},stop:()=>rmStop(!0)};` +
+`function skn(){const g=f=>fetch("http://127.0.0.1:18923/skin/"+f).then(r=>r.ok?r.text():"");g("skin.css").then(t=>{if(t){const c=new CSSStyleSheet;c.replaceSync(t);document.adoptedStyleSheets=[...document.adoptedStyleSheets,c]}}).catch(()=>{});g("skin.js").then(t=>{if(t){const e=document.createElement("script");e.nonce=document.querySelector("script[nonce]")?.nonce||"";e.textContent=t;document.head.append(e)}}).catch(()=>{})}`;
 
 mustReplace(
   `let me=!1,S=null,F=null,oe=null,ae="",We=performance.now(),le=!1,G=performance.now()+2100,v=null;`,
@@ -324,7 +329,7 @@ mustReplace(
 
 mustReplace(
   `const It=await r("get_snapshot");await je(It);St(()=>v!==null||ee);`,
-  `const It=await r("get_snapshot");await je(It);rmSync(!0);flp();St(()=>v!==null||ee||rm.m==="walk");`,
+  `const It=await r("get_snapshot");await je(It);rmSync(!0);flp();skn();St(()=>v!==null||ee||rm.m==="walk");`,
   "start idle roam monitor, initial bubble side, guard resize during walk"
 );
 

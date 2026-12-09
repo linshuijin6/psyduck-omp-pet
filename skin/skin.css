@@ -1,0 +1,285 @@
+/*
+ * Psyduck pet skin (round 2). Served by the local relay from %USERPROFILE%\.omp\omp-pet\skin\skin.css
+ * and loaded by the UI patch as a constructed stylesheet, so it wins over the patch CSS and has
+ * no byte budget. If this file is missing the pet simply keeps the patch look.
+ */
+:root {
+  --sk-bg1: #262d3f;
+  --sk-bg2: #171c28;
+  --sk-ink: #f6f7fb;
+  --sk-sub: #aeb7c8;
+  --sk-chip: rgb(255 255 255 / 8%);
+  --sk-edge: rgb(255 255 255 / 7%);
+  --sk-shadow: 0 6px 18px rgb(15 23 42 / 30%);
+  --sk-say: #ffffff;
+  --sk-say-ink: #2a2116;
+  --sk-say-sub: #8a7453;
+}
+body.warm {
+  --sk-bg1: #fffaf0;
+  --sk-bg2: #fff1cf;
+  --sk-ink: #3b2c12;
+  --sk-sub: #7a6440;
+  --sk-chip: #f5e3b0;
+  --sk-edge: #f3d27a;
+  --sk-shadow: 0 6px 18px rgb(161 119 32 / 22%);
+}
+body.warm .activity-bubble[data-kind=info],
+body.warm .activity-bubble[data-kind=tool] { --bubble-accent: #2f5bea; }
+body.warm .activity-bubble[data-kind=approval] { --bubble-accent: #c27c00; }
+body.warm .activity-bubble[data-kind=completed],
+body.warm .activity-bubble[data-kind=success] { --bubble-accent: #0f9f6e; }
+body.warm .activity-bubble[data-kind=error] { --bubble-accent: #dc3c3c; }
+
+/* ---------- main bubble: status row, title, detail ---------- */
+#bubble:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "st tm" "ti ti" "de de";
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 3px;
+  padding: 10px 13px 12px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg2));
+  color: var(--sk-ink);
+  box-shadow: var(--sk-shadow), inset 0 0 0 1px var(--sk-edge);
+  --bubble-outline: transparent;
+}
+#bubble header { display: contents; }
+#bubble header::before {
+  grid-area: st;
+  content: "运行中";
+  padding-left: 14px;
+  color: var(--bubble-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  background: radial-gradient(circle at 4px 50%, var(--bubble-accent) 3.5px, transparent 4.2px) no-repeat;
+}
+#bubble[data-kind=approval] header::before { content: "等你确认"; }
+#bubble[data-kind=error] header::before { content: "出错了"; }
+#bubble[data-kind=retry] header::before { content: "正在重试"; }
+#bubble[data-kind=review] header::before { content: "在检查"; }
+#bubble[data-kind=success] header::before { content: "好啦"; }
+#bubble-title { grid-area: ti; color: var(--sk-ink); font-size: 13.5px; }
+#bubble time {
+  grid-area: tm;
+  justify-self: end;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--sk-chip);
+  color: var(--sk-sub);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+/* the status row already names these states, so the short ERR / DONE tag is redundant */
+#bubble[data-kind=error] time,
+#bubble[data-kind=success] time { display: none; }
+#bubble .bubble-meta { grid-area: de; margin-top: 1px; }
+#bubble-detail { color: var(--sk-sub); }
+
+/* speech tail pointing at the duck (replaces the old left accent bar) */
+#bubble::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  right: auto;
+  top: calc(50% - 6px);
+  bottom: auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sk-bg1), var(--sk-bg2));
+  transform: rotate(45deg);
+  box-shadow: -1px 1px 0 var(--sk-edge);
+}
+.fl #bubble::before { left: auto; right: -5px; box-shadow: 1px -1px 0 var(--sk-edge); }
+
+/* working shimmer sits on the bottom edge */
+#bubble[data-kind=tool]::after,
+#bubble[data-kind=info]::after { left: 13px; right: 13px; bottom: 5px; }
+
+/* states get a hairline in their colour */
+#bubble[data-kind=approval],
+#bubble[data-kind=error],
+#bubble[data-kind=retry] {
+  box-shadow: var(--sk-shadow), inset 0 0 0 1px color-mix(in srgb, var(--bubble-accent) 45%, transparent);
+}
+
+/* ---------- motion ---------- */
+.activity-bubble.bubble-enter { animation: bubble-enter .44s cubic-bezier(.2, 1.25, .4, 1); }
+@keyframes bubble-enter {
+  0% { opacity: 0; transform: translateX(-12px) scale(.82); }
+  60% { opacity: 1; transform: translateX(1px) scale(1.02); }
+  100% { opacity: 1; transform: none; }
+}
+.fl .activity-bubble.bubble-enter { animation-name: sk-enter-left; }
+@keyframes sk-enter-left {
+  0% { opacity: 0; transform: translateX(12px) scale(.82); }
+  60% { opacity: 1; transform: translateX(-1px) scale(1.02); }
+  100% { opacity: 1; transform: none; }
+}
+/* waiting for you: a small nudge every few seconds */
+#bubble.bubble-enter[data-kind=approval] {
+  animation: bubble-enter .44s cubic-bezier(.2, 1.25, .4, 1), sk-nudge 3.2s ease-in-out 1.2s infinite;
+}
+@keyframes sk-nudge {
+  0%, 78%, 100% { transform: none; }
+  83% { transform: rotate(-1.3deg); }
+  89% { transform: rotate(1.3deg); }
+  94% { transform: rotate(-.6deg); }
+}
+/* error: one short shake */
+#bubble.bubble-enter[data-kind=error] {
+  animation: bubble-enter .44s cubic-bezier(.2, 1.25, .4, 1), sk-shake .5s ease-in-out .3s 1;
+}
+@keyframes sk-shake {
+  0%, 100% { transform: none; }
+  25% { transform: translateX(-3px); }
+  50% { transform: translateX(3px); }
+  75% { transform: translateX(-2px); }
+}
+
+/* the duck breathes while idle and squashes a little when it jumps */
+#pet { transform-origin: 50% 92%; }
+body[data-anim=idle] #pet { animation: sk-breathe 3.4s ease-in-out infinite; }
+@keyframes sk-breathe { 50% { transform: scale(1.016, .986); } }
+body[data-anim=jumping] #pet { animation: sk-squash .84s cubic-bezier(.3, .7, .4, 1) infinite; }
+@keyframes sk-squash {
+  0%, 100% { transform: none; }
+  8% { transform: scale(1.06, .93); }
+  22% { transform: scale(.97, 1.04); }
+  40% { transform: none; }
+  86% { transform: scale(1.04, .95); }
+}
+
+/* ---------- finished: shrink to a small pill ---------- */
+#bubble[data-kind=completed]:not([hidden]) {
+  grid-template-columns: auto;
+  grid-template-areas: "ti";
+  width: fit-content;
+  max-width: 300px;
+  align-self: flex-start;
+  padding: 7px 14px 7px 31px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #1f5138, #133222);
+  box-shadow: 0 5px 14px rgb(6 64 36 / 28%), inset 0 0 0 1px rgb(52 211 153 / 30%);
+}
+.fl #bubble[data-kind=completed]:not([hidden]) { align-self: flex-end; }
+#bubble[data-kind=completed] header::before,
+#bubble[data-kind=completed] time,
+#bubble[data-kind=completed] .bubble-meta { display: none; }
+#bubble[data-kind=completed] #bubble-title { color: #d1fae5; font-size: 12.5px; -webkit-line-clamp: 1; }
+#bubble[data-kind=completed]::before {
+  content: "✓";
+  left: 9px;
+  right: auto;
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #34d399;
+  color: #06281a;
+  font: 900 10px/16px "Segoe UI Symbol", sans-serif;
+  text-align: center;
+  transform: none;
+  box-shadow: none;
+}
+body.warm #bubble[data-kind=completed]:not([hidden]) { background: linear-gradient(180deg, #e9fbf1, #d3f5e3); box-shadow: 0 5px 14px rgb(15 159 110 / 18%), inset 0 0 0 1px #9be3c2; }
+body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
+
+/* ---------- the duck's own lines (companion) ---------- */
+#bubble[data-kind=say]:not([hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "ti" "de";
+  border-radius: 16px;
+  background: var(--sk-say);
+  box-shadow: 0 6px 16px rgb(59 42 12 / 22%);
+}
+#bubble[data-kind=say] header::before,
+#bubble[data-kind=say] time { display: none; }
+#bubble[data-kind=say] #bubble-title { color: var(--sk-say-ink); }
+#bubble[data-kind=say] #bubble-detail { color: var(--sk-say-sub); }
+#bubble[data-kind=say]::before { background: var(--sk-say); box-shadow: none; }
+
+/* ---------- subagent / background cards ---------- */
+.background-bubble,
+.background-summary {
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg2));
+  box-shadow: 0 3px 10px rgb(15 23 42 / 18%), inset 0 0 0 1px var(--sk-edge);
+  --bubble-outline: transparent;
+}
+.background-bubble:hover,
+.background-summary:hover { background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg1)); --bubble-outline: transparent; }
+.background-bubble strong,
+.background-summary strong { color: var(--sk-ink); }
+.background-bubble p,
+.background-bubble time { color: var(--sk-sub); }
+.background-stack-layer { border-color: transparent; background: var(--sk-bg2); box-shadow: inset 0 0 0 1px var(--sk-edge); }
+.stack-icon:after { background: var(--sk-bg2); }
+
+/* ---------- right-click menu ---------- */
+#pet-controls { border-radius: 12px; border-color: var(--sk-edge); background: var(--sk-bg2); box-shadow: var(--sk-shadow); }
+#pet-controls button { color: var(--sk-ink); }
+
+/* ---------- skin script effects ---------- */
+.sk-fx {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  font-size: 18px;
+  line-height: 1;
+  color: #ff6b8b;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 15%);
+  animation: sk-up 1.5s ease-out forwards;
+}
+.sk-fx.star { font-size: 14px; animation-name: sk-burst; animation-duration: 1.1s; }
+@keyframes sk-up {
+  0% { opacity: 0; transform: translate(0, 14px) scale(.5); }
+  18% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx, 0), -46px) scale(1.15); }
+}
+@keyframes sk-burst {
+  0% { opacity: 0; transform: translate(0, 0) scale(.3) rotate(0); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, -40px)) scale(1) rotate(160deg); }
+}
+.sk-say {
+  position: absolute;
+  z-index: 5;
+  left: 206px;
+  bottom: 96px;
+  max-width: 220px;
+  padding: 8px 13px;
+  border-radius: 16px;
+  background: var(--sk-say);
+  color: var(--sk-say-ink);
+  font: 700 13px/1.4 "OMP Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  box-shadow: 0 6px 16px rgb(59 42 12 / 22%);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-8px) scale(.85);
+  transform-origin: 0 60%;
+  transition: opacity .18s ease, transform .3s cubic-bezier(.2, 1.3, .4, 1);
+}
+.sk-say small { display: block; margin-top: 1px; color: var(--sk-say-sub); font-size: 11px; font-weight: 400; }
+.sk-say::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--sk-say);
+  transform: rotate(45deg);
+}
+.sk-say.on { opacity: 1; transform: none; }
+.fl .sk-say { left: auto; right: 206px; transform-origin: 100% 60%; }
+.fl .sk-say::before { left: auto; right: -5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #pet, .sk-fx, .sk-say { animation: none !important; transition: none !important; }
+}

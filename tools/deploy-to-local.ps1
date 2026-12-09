@@ -20,6 +20,7 @@ param(
     [switch]$SkipPets,
     [switch]$SkipUiPatch,
     [switch]$SkipRelay,
+    [switch]$SkipSkin,
     [switch]$ForceUiPatch,
     [switch]$ForceRelayRestart,
     [switch]$UpdateConfig,
@@ -121,6 +122,19 @@ if (-not $SkipRelay) {
     }
 }
 
+# 4b. Skin files -> omp-pet\skin (served by the relay at /skin/<name>, loaded by the UI patch at startup)
+$skinChanged = $false
+if (-not $SkipSkin) {
+    $skinSrc = Join-Path $repoRoot "skin"
+    if (Test-Path -LiteralPath $skinSrc) {
+        foreach ($item in Get-ChildItem -LiteralPath $skinSrc -File | Where-Object { $_.Extension -in @(".css", ".js", ".json", ".png", ".webp", ".svg") }) {
+            if (Sync-FileSafe $item.FullName (Join-Path $OmpRoot "omp-pet\skin\$($item.Name)") "skin/$($item.Name)") {
+                $skinChanged = $true
+            }
+        }
+    }
+}
+
 # 5. Apply UI runtime patch if needed (this atomically creates a new slot & restarts OMP-Pet-Relay)
 $restartedByUiPatch = $false
 if (-not $SkipUiPatch -and ($uiScriptChanged -or $ForceUiPatch)) {
@@ -151,11 +165,22 @@ if (($relayChanged -or $ForceRelayRestart) -and -not $restartedByUiPatch) {
     }
 }
 
+# 7. Skin changed but nothing restarted the pet: restart only the pet window so it reloads the skin.
+#    The relay relaunches it (and shows it) on the next OMP heartbeat, within about 5 seconds.
+if ($skinChanged -and -not $restartedByUiPatch -and -not ($relayChanged -or $ForceRelayRestart)) {
+    if ($DryRun) {
+        Write-Output "[DRY-RUN] Would restart the pet window (omp-pet-runtime) to reload the skin"
+    } else {
+        Write-Output "`nRestarting the pet window to load the new skin..."
+        Get-Process -Name "omp-pet-runtime" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    }
+}
+
 Write-Output ""
 if ($script:backupCreated) {
     Write-Output "Backup saved to: $backupRoot"
 }
-if (-not $petsChanged -and -not $uiScriptChanged -and -not $relayChanged -and -not $ForceUiPatch -and -not $ForceRelayRestart) {
+if (-not $petsChanged -and -not $uiScriptChanged -and -not $relayChanged -and -not $skinChanged -and -not $ForceUiPatch -and -not $ForceRelayRestart) {
     Write-Output "Everything is already up to date. No live files or processes were touched."
 } elseif ($DryRun) {
     Write-Output "Dry-run complete. Re-run without -DryRun to apply changes."

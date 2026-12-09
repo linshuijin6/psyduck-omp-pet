@@ -19,6 +19,7 @@
 | `ui-patch/apply-custom-ui.ps1` | `~/.omp/omp-pet-packs/psyduck-src/apply-custom-ui.ps1` | 从原厂 `omp-pet-runtime.exe` 生成自定义 UI 补丁并原子切换槽位 |
 | `ui-patch/restore-factory-ui.ps1` | `~/.omp/omp-pet-packs/psyduck-src/restore-factory-ui.ps1` | 一键回滚至原厂槽位 `e8f33de1d566` |
 | `ui-patch/verify-patch-budget.mjs` | *(仅仓库校验用)* | 离线 Node.js 校验器：验证所有 JS 替换命中、语法合法与 Brotli 体积预算 |
+| `skin/skin.css`、`skin/skin.js` | `~/.omp/omp-pet/skin/` | **皮肤（无字节预算）**：UI 补丁启动时从本机中继 `http://127.0.0.1:18923/skin/` 读取并加载。新气泡样式、完成胶囊、鸭黄主题、摸头/戳头痛、完成撒花都在这里。改完用 `deploy-to-local.ps1` 同步，脚本会自动重启桌宠窗口生效；文件缺失时桌宠保持补丁原样 |
 | `relay/*.ps1` | `~/.omp/omp-pet-relay/*.ps1` | 中继服务、保活守护与启停脚本（部署时保留本地 `relay-token.txt`） |
 | `renderer/` | `~/.omp/omp-pet-packs/` | 精灵图渲染 HTML、生成脚本与预览图 |
 | `extension-remote/omp-pet-remote.ts` | 远程 `vscode-3014:~/.omp/agent/extensions/omp-pet-remote.ts` | **实际在用的远程扩展**：经 SSH 反向隧道把 omp 事件推给 Windows relay；进度文案（第 N 步 · 在跑测试 · 失败 M，工具名翻成大白话）、反应动画（完成跳跃、连续失败、等待确认提醒）和陪伴（早安晚安、久坐提醒、深夜提醒、今日小结，状态存在远程 `~/.omp/omp-pet-companion.json`，用 `/pet companion|break|tz|today|say` 调整）都在这里。改完运行 `node --experimental-strip-types extension-remote/selftest.mjs` 自测，部署后重启 omp 会话生效 |

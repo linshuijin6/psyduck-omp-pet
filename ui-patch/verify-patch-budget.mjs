@@ -93,7 +93,9 @@ if (res.cssLen > res.cssMax || res.jsLen > res.jsMax) {
   const ctx = { console, Promise, Math, Date, JSON, Object, Array, Set, Map, WeakMap, Number, String, Symbol, Error, TypeError, Uint8Array,
     setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, performance: { now: () => 0 } };
   for (const n of ["window", "document", "localStorage", "matchMedia", "MutationObserver", "ResizeObserver", "screen", "devicePixelRatio",
-    "navigator", "Image", "getComputedStyle", "addEventListener", "fetch", "HTMLElement", "CSS"]) ctx[n] = stub;
+    "navigator", "Image", "getComputedStyle", "addEventListener", "HTMLElement", "CSS", "CSSStyleSheet"]) ctx[n] = stub;
+  // The skin loader chains real promises off fetch; the relay is "offline" here.
+  ctx.fetch = () => Promise.reject(new Error("offline"));
   vm.createContext(ctx);
   try {
     await new vm.Script("(async()=>{\n" + patchedJs + "\n})()").runInContext(ctx, { timeout: 3000 });

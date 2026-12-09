@@ -170,6 +170,13 @@ public sealed class OmpPetRelayServer
                     int qIdx = pathOnly.IndexOf('?');
                     if (qIdx >= 0) pathOnly = pathOnly.Substring(0, qIdx);
 
+                    // Skin files for the pet window (public, read-only, no token): see ServeSkinAsync.
+                    if (pathOnly.StartsWith("/skin/", StringComparison.Ordinal))
+                    {
+                        await ServeSkinAsync(stream, req.Method, pathOnly.Substring(6));
+                        return;
+                    }
+
                     if (!pathOnly.StartsWith("/v1/", StringComparison.Ordinal))
                     {
                         await WriteJsonResponseAsync(stream, 404, "Not Found", "{\"ok\":false,\"message\":\"Not found\"}");
@@ -248,6 +255,63 @@ public sealed class OmpPetRelayServer
                 Log("HandleClient error: " + ex.Message);
             }
         }
+    }
+
+    /// <summary>
+    /// Serve a file from dataRoot\skin so the patched pet window can load its full skin
+    /// (CSS, JS, images) without the UI patch byte budget. Only plain file names with a
+    /// known extension are served; no directories, no traversal, GET/HEAD only.
+    /// </summary>
+    private async Task ServeSkinAsync(NetworkStream stream, string method, string name)
+    {
+        if (method != "GET" && method != "HEAD")
+        {
+            await WriteSkinResponseAsync(stream, 405, "Method Not Allowed", "text/plain; charset=utf-8", new byte[0]);
+            return;
+        }
+        string type = null;
+        if (System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") && !name.Contains(".."))
+        {
+            string ext = Path.GetExtension(name).ToLowerInvariant();
+            if (ext == ".css") type = "text/css; charset=utf-8";
+            else if (ext == ".js") type = "text/javascript; charset=utf-8";
+            else if (ext == ".json") type = "application/json; charset=utf-8";
+            else if (ext == ".png") type = "image/png";
+            else if (ext == ".webp") type = "image/webp";
+            else if (ext == ".svg") type = "image/svg+xml";
+        }
+        string file = type == null ? null : Path.Combine(_dataRoot, "skin", name);
+        if (file == null || !File.Exists(file))
+        {
+            await WriteSkinResponseAsync(stream, 404, "Not Found", "text/plain; charset=utf-8", new byte[0]);
+            return;
+        }
+        byte[] body;
+        try { body = File.ReadAllBytes(file); }
+        catch (Exception ex)
+        {
+            Log("Skin read failed for " + name + ": " + ex.Message);
+            await WriteSkinResponseAsync(stream, 500, "Internal Server Error", "text/plain; charset=utf-8", new byte[0]);
+            return;
+        }
+        await WriteSkinResponseAsync(stream, 200, "OK", type, method == "HEAD" ? new byte[0] : body);
+    }
+
+    private static async Task WriteSkinResponseAsync(NetworkStream stream, int code, string reason, string contentType, byte[] body)
+    {
+        var sb = new StringBuilder();
+        sb.Append("HTTP/1.1 ").Append(code).Append(' ').Append(reason).Append("\r\n");
+        sb.Append("Content-Type: ").Append(contentType).Append("\r\n");
+        sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
+        sb.Append("Access-Control-Allow-Origin: *\r\n");
+        sb.Append("Cache-Control: no-store\r\n");
+        sb.Append("X-Content-Type-Options: nosniff\r\n");
+        sb.Append("Connection: close\r\n\r\n");
+        var hdr = Encoding.ASCII.GetBytes(sb.ToString());
+        await stream.WriteAsync(hdr, 0, hdr.Length);
+        if (body.Length > 0)
+            await stream.WriteAsync(body, 0, body.Length);
+        await stream.FlushAsync();
     }
 
     private static bool FixedTimeEquals(string a, string b)
