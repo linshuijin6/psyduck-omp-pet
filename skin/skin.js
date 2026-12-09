@@ -26,8 +26,9 @@
   const pick = list => list[Math.floor(Math.random() * list.length)];
   const today = () => new Date().toLocaleDateString("sv");
 
-  /* ---------- theme toggle in the right-click menu ---------- */
+  /* ---------- theme & bond buttons in the right-click menu ---------- */
   let themeButton = null;
+  let bondButton = null;
   function setWarm(on) {
     document.body.classList.toggle("warm", on);
     store.set("ompSkinWarm", on ? "1" : "0");
@@ -42,6 +43,16 @@
     });
     // Insert first: the patch addresses its own roam toggle by position from the end.
     menu.prepend(themeButton);
+
+    bondButton = document.createElement("button");
+    bondButton.type = "button";
+    bondButton.addEventListener("click", () => {
+      const b = loadBond();
+      const info = bondSummary(b);
+      chirp(info.title, info.sub, true);
+      menu.hidden = true;
+    });
+    menu.prepend(bondButton);
   }
   setWarm(store.get("ompSkinWarm") === "1");
 
@@ -75,11 +86,11 @@
     }
   }
 
-  // A short line next to the duck, only when no task bubble is showing.
+  // A short line next to the duck, normally only when no task bubble is showing (force overrides for level-up / menu click).
   let sayEl = null;
   let sayTimer = 0;
-  function chirp(text, sub) {
-    if (bubble && !bubble.hidden) return;
+  function chirp(text, sub, force = false) {
+    if (!force && bubble && !bubble.hidden) return;
     if (!sayEl) {
       sayEl = document.createElement("div");
       sayEl.className = "sk-say";
@@ -98,11 +109,130 @@
     void sayEl.offsetWidth;
     sayEl.classList.add("on");
     clearTimeout(sayTimer);
-    sayTimer = setTimeout(() => sayEl.classList.remove("on"), 2600);
+    sayTimer = setTimeout(() => sayEl.classList.remove("on"), 3000);
   }
 
-  /* ---------- pat the duck: double-click; poke too much and its head hurts ---------- */
+  /* ---------- intimacy / bond system (Task E) ---------- */
+  const BOND_LEVELS = [
+    { lv: 1, min: 0, reward: "基础陪伴" },
+    { lv: 2, min: 30, reward: "摸头新增 4 句专属台词" },
+    { lv: 3, min: 100, reward: "摸头 30% 跳跃 + 5 颗爱心" },
+    { lv: 4, min: 250, reward: "空闲时随机说贴心话" },
+    { lv: 5, min: 500, reward: "金色爱心 · 最好的朋友" },
+  ];
   const PAT_LINES = ["嘿嘿，再摸一下～", "嘎～好舒服", "头好像没那么痛了", "你也辛苦啦", "嘎？"];
+  const PAT_LINES_LV2 = [
+    "就知道你会来找我玩～",
+    "有你在旁边写代码超安心",
+    "嘎嘎～今天也要开心哦",
+    "偷偷给你加满好运 buff！",
+  ];
+  const IDLE_CARE_LINES = [
+    "坐久啦，记得眨眨眼喝口水～",
+    "偷偷看你一眼，状态不错嘛",
+    "嘎～需要我帮忙加油打气吗？",
+    "伸个懒腰，肩膀放松一下吧",
+    "随时叫我，我一直在这儿陪你",
+    "今天也辛苦啦，记得劳逸结合",
+  ];
+
+  function levelForPts(pts) {
+    let lv = 1;
+    for (const item of BOND_LEVELS) {
+      if (pts >= item.min) lv = item.lv;
+    }
+    return lv;
+  }
+
+  function loadBond() {
+    const d = today();
+    let rec = { pts: 0, day: d, dayPat: 0, lv: 1, dayChirp: 0 };
+    try {
+      const raw = JSON.parse(store.get("ompSkinBond") || "null");
+      if (raw && typeof raw === "object") {
+        rec.pts = Math.max(0, Number(raw.pts) || 0);
+        rec.lv = Math.max(1, Number(raw.lv) || levelForPts(rec.pts));
+        if (raw.day === d) {
+          rec.dayPat = Math.max(0, Number(raw.dayPat) || 0);
+          rec.dayChirp = Math.max(0, Number(raw.dayChirp) || 0);
+        }
+      }
+    } catch { /* ignore */ }
+    return rec;
+  }
+
+  function saveBond(rec) {
+    store.set("ompSkinBond", JSON.stringify(rec));
+  }
+
+  function bondSummary(rec) {
+    const next = BOND_LEVELS.find(x => x.lv === rec.lv + 1);
+    if (!next) {
+      return {
+        label: `亲密度 Lv${rec.lv} · ${rec.pts} MAX`,
+        title: `亲密度 Lv${rec.lv} · ${rec.pts} 分`,
+        sub: "最好的朋友 · 已解锁全部奖励",
+      };
+    }
+    return {
+      label: `亲密度 Lv${rec.lv} · ${rec.pts}/${next.min}`,
+      title: `亲密度 Lv${rec.lv} · ${rec.pts}/${next.min}`,
+      sub: `Lv${next.lv} 解锁：${next.reward}`,
+    };
+  }
+
+  function refreshBondMenu() {
+    if (!bondButton) return;
+    bondButton.textContent = bondSummary(loadBond()).label;
+  }
+
+  function addBond(delta, isPat = false) {
+    const rec = loadBond();
+    if (isPat) {
+      if (rec.dayPat >= 20) return { rec, leveledUp: false };
+      rec.dayPat += 1;
+    }
+    rec.pts += delta;
+    const nextLv = levelForPts(rec.pts);
+    const leveledUp = nextLv > rec.lv;
+    if (leveledUp) rec.lv = nextLv;
+    saveBond(rec);
+    refreshBondMenu();
+    if (leveledUp) {
+      const info = BOND_LEVELS.find(x => x.lv === rec.lv);
+      chirp(`亲密度升到 Lv${rec.lv} 啦！`, info ? `已解锁：${info.reward}` : undefined, true);
+      fx(["✦", "★", "✧"], 7, "star");
+    }
+    return { rec, leveledUp };
+  }
+
+  refreshBondMenu();
+  if (menu) {
+    new MutationObserver(() => {
+      if (!menu.hidden) refreshBondMenu();
+    }).observe(menu, { attributes: true, attributeFilter: ["hidden"] });
+  }
+
+  // Lv4 idle care chirp: every 20-40 min when idle & no bubble, max 6 per day
+  function scheduleIdleCare() {
+    const delayMs = (20 + Math.random() * 20) * 60_000;
+    setTimeout(() => {
+      try {
+        const rec = loadBond();
+        const anim = (P.s && P.s.animation) || "idle";
+        const noBubble = !bubble || bubble.hidden;
+        if (rec.lv >= 4 && rec.dayChirp < 6 && anim === "idle" && noBubble && (!menu || menu.hidden)) {
+          rec.dayChirp += 1;
+          saveBond(rec);
+          chirp(pick(IDLE_CARE_LINES), rec.lv >= 5 ? "最好的朋友" : undefined);
+        }
+      } catch { /* ignore */ }
+      scheduleIdleCare();
+    }, delayMs);
+  }
+  scheduleIdleCare();
+
+  /* ---------- pat the duck: double-click; poke too much and its head hurts ---------- */
   const pokes = [];
   let sulkUntil = 0;
   let lastUp = { t: 0, x: 0, y: 0 };
@@ -133,9 +263,17 @@
       return;
     }
     const n = patCount();
-    P.play && P.play("waving");
-    fx("♥", 3);
-    chirp(pick(PAT_LINES), `今天被摸了 ${n} 次`);
+    const { rec, leveledUp } = addBond(1, true);
+    const anim = rec.lv >= 3 && Math.random() < 0.3 ? "jumping" : "waving";
+    const hearts = rec.lv >= 3 ? 5 : 3;
+    const heartCls = rec.lv >= 5 ? "gold" : "";
+    P.play && P.play(anim);
+    fx("♥", hearts, heartCls);
+    if (!leveledUp) {
+      const pool = rec.lv >= 2 ? [...PAT_LINES, ...PAT_LINES_LV2] : PAT_LINES;
+      const sub = rec.lv >= 5 ? `最好的朋友 · 今天被摸了 ${n} 次` : `今天被摸了 ${n} 次`;
+      chirp(pick(pool), sub);
+    }
   }
 
   if (pet) {
@@ -186,6 +324,10 @@
         workStart = 0;
         doneSuffix = ms >= 3000 ? `用时 ${fmt(ms)}` : "";
         fx(["✦", "★", "✧"], 7, "star");
+        addBond(2, false);
+      }
+      if (kind === "say" && lastKind !== "say") {
+        addBond(1, false);
       }
       lastKind = kind;
       decorate();
