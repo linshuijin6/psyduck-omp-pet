@@ -310,10 +310,10 @@ const roamCode = `const rm={on:localStorage.getItem("ompPetRoam")!=="0",ms:(()=>
 `let fl=!1;async function flp(){try{const[p,mo]=await Promise.all([ke.outerPosition(),r("plugin:window|current_monitor")]);if(!mo)return;const d=mo.scaleFactor||1,w=mo.workArea||mo,o=(innerWidth-208)*d,px=p.x+(fl?o:0),n=px+506*d>w.position.x+w.size.width&&px-300*d>=w.position.x;if(n!==fl){fl=n;document.body.classList.toggle("fl",n);await xt(new k(Math.round(px-(n?o:0)),p.y))}}catch{}}` +
 `function rmCool(){if(!rmCan()){rmStop(!1);return}rm.m="cool";rm.a=rm.g=null;_();rm.t=setTimeout(rmWalk,(15+Math.random()*20)*1e3)}` +
 // (g) Skin loader: the full skin (CSS + interactions) is served by the local relay from ~/.omp/omp-pet/skin,
-// so it is not bound by this patch's byte budget. CSS goes in as a constructed stylesheet; JS runs as an
-// inline script carrying the page's CSP nonce. window.P is the small API the skin script may use.
+// so it is not bound by this patch's byte budget. CSS goes in as a constructed stylesheet; JS loads as an
+// external script from 127.0.0.1 (permitted by the patched default-src CSP). window.P is the small API exposed.
 `window.P={play:a=>U({action:"play",animation:a}),get s(){return S?.state},stop:()=>rmStop(!0)};` +
-`function skn(){const g=f=>fetch("http://127.0.0.1:18923/skin/"+f).then(r=>r.ok?r.text():"");g("skin.css").then(t=>{if(t){const c=new CSSStyleSheet;c.replaceSync(t);document.adoptedStyleSheets=[...document.adoptedStyleSheets,c]}}).catch(()=>{});g("skin.js").then(t=>{if(t){const e=document.createElement("script");e.nonce=document.querySelector("script[nonce]")?.nonce||"";e.textContent=t;document.head.append(e)}}).catch(()=>{})}`;
+`function skn(){fetch("http://127.0.0.1:18923/skin/skin.css").then(r=>r.ok?r.text():"").then(t=>{if(t){const c=new CSSStyleSheet;c.replaceSync(t);document.adoptedStyleSheets=[...document.adoptedStyleSheets,c]}}).catch(()=>{});const e=document.createElement("script");e.src="http://127.0.0.1:18923/skin/skin.js?t="+Date.now();document.head.append(e)}`;
 
 mustReplace(
   `let me=!1,S=null,F=null,oe=null,ae="",We=performance.now(),le=!1,G=performance.now()+2100,v=null;`,
@@ -406,6 +406,15 @@ $newJsBytes  = [Convert]::FromBase64String($res.jsB64)
 [Array]::Copy([BitConverter]::GetBytes([double]516.0), 0, $patched, 3295303,  8)
 [Array]::Copy([BitConverter]::GetBytes([double]516.0), 0, $patched, 20308192, 8)
 [Array]::Copy([BitConverter]::GetBytes([double]224.0), 0, $patched, 20308200, 8)
+
+# Patch CSP string @ FO=20308251 (exact 130 bytes) with explicit script-src so Tauri's auto-injected script nonce cannot mask http://127.0.0.1:*
+$origCsp = "default-src 'self'; img-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*"
+$foundCsp = [Text.Encoding]::ASCII.GetString($patched, 20308251, $origCsp.Length)
+if ($foundCsp -ne $origCsp) {
+    throw "Unexpected CSP bytes at offset 20308251; aborting patch."
+}
+$newCsp = ("default-src 'self' data: blob: ipc: http://ipc.localhost http://127.0.0.1:*; script-src 'self' http://127.0.0.1:*").PadRight($origCsp.Length, ' ')
+[Array]::Copy([Text.Encoding]::ASCII.GetBytes($newCsp), 0, $patched, 20308251, $origCsp.Length)
 
 # Compute SHA256 of patched binary and deploy to content-addressed <12-hex> runtime slot!
 $sha256 = [BitConverter]::ToString(([System.Security.Cryptography.SHA256]::Create()).ComputeHash($patched)).Replace("-", "").ToLowerInvariant()

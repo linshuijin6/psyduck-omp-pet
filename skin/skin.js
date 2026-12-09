@@ -15,6 +15,7 @@
   const pet = $("#pet");
   const bubble = $("#bubble");
   const title = $("#bubble-title");
+  const detail = $("#bubble-detail");
   const menu = $("#pet-controls") || $("nav");
   const P = window.P || {};
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -192,5 +193,85 @@
     new MutationObserver(onChange).observe(bubble, { attributes: true, attributeFilter: ["data-kind", "hidden"] });
     new MutationObserver(decorate).observe(title, { childList: true, characterData: true, subtree: true });
     onChange();
+  }
+
+  /* ---------- task step progress segments (Task B) ---------- */
+  if (bubble && detail) {
+    const STEP_KINDS = new Set(["tool", "info", "retry", "approval"]);
+    const STEP_RE = /^第 (\d+) 步(?: · 失败 (\d+))?(?: · (.*))?$/;
+    const stepsEl = document.createElement("div");
+    stepsEl.className = "sk-steps";
+    stepsEl.hidden = true;
+    const lblEl = document.createElement("span");
+    lblEl.className = "sk-steps-lbl";
+    const moreEl = document.createElement("span");
+    moreEl.className = "sk-steps-more";
+    moreEl.textContent = "…";
+    moreEl.hidden = true;
+    const barEl = document.createElement("div");
+    barEl.className = "sk-steps-bar";
+    const failEl = document.createElement("span");
+    failEl.className = "sk-steps-fail";
+    failEl.hidden = true;
+    stepsEl.append(lblEl, moreEl, barEl, failEl);
+    const metaEl = bubble.querySelector(".bubble-meta");
+    if (metaEl && metaEl.nextSibling) bubble.insertBefore(stepsEl, metaEl.nextSibling);
+    else bubble.append(stepsEl);
+
+    let lastStripped = null;
+    let lastCount = -1;
+    let lastFail = -1;
+
+    const renderSteps = (n, fails) => {
+      const segs = Math.min(n, 8);
+      if (n !== lastCount) {
+        lblEl.textContent = `第 ${n} 步`;
+        moreEl.hidden = n <= 8;
+        barEl.replaceChildren();
+        for (let i = 0; i < segs; i++) {
+          const s = document.createElement("span");
+          s.className = i === segs - 1 ? "sk-seg cur" : "sk-seg";
+          barEl.append(s);
+        }
+        lastCount = n;
+      }
+      if (fails !== lastFail) {
+        failEl.hidden = fails <= 0;
+        if (fails > 0) failEl.textContent = `失败 ${fails}`;
+        lastFail = fails;
+      }
+      stepsEl.hidden = false;
+    };
+
+    const syncSteps = () => {
+      const kind = bubble.hidden ? "" : bubble.dataset.kind || "";
+      if (!STEP_KINDS.has(kind)) {
+        stepsEl.hidden = true;
+        lastStripped = null;
+        return;
+      }
+      const raw = detail.textContent || "";
+      const m = STEP_RE.exec(raw);
+      if (m) {
+        const n = Math.max(1, parseInt(m[1], 10));
+        const fails = m[2] ? parseInt(m[2], 10) : 0;
+        const rest = (m[3] || "").trim();
+        renderSteps(n, fails);
+        lastStripped = rest;
+        if (detail.textContent !== rest) detail.textContent = rest;
+        detail.hidden = !rest;
+        return;
+      }
+      if (lastStripped !== null && raw === lastStripped) {
+        stepsEl.hidden = false;
+        return;
+      }
+      lastStripped = null;
+      stepsEl.hidden = true;
+    };
+
+    new MutationObserver(syncSteps).observe(bubble, { attributes: true, attributeFilter: ["data-kind", "hidden"] });
+    new MutationObserver(syncSteps).observe(detail, { childList: true, characterData: true, subtree: true });
+    syncSteps();
   }
 })();

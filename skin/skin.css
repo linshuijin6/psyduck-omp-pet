@@ -36,7 +36,7 @@ body.warm .activity-bubble[data-kind=error] { --bubble-accent: #dc3c3c; }
 #bubble:not([hidden]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "st tm" "ti ti" "de de";
+  grid-template-areas: "st tm" "ti ti" "de de" "pg pg";
   align-items: center;
   column-gap: 8px;
   row-gap: 3px;
@@ -184,7 +184,8 @@ body[data-anim=jumping] #pet { animation: sk-squash .84s cubic-bezier(.3, .7, .4
 .fl #bubble[data-kind=completed]:not([hidden]) { align-self: flex-end; }
 #bubble[data-kind=completed] header::before,
 #bubble[data-kind=completed] time,
-#bubble[data-kind=completed] .bubble-meta { display: none; }
+#bubble[data-kind=completed] .bubble-meta,
+#bubble[data-kind=completed] .sk-steps { display: none; }
 #bubble[data-kind=completed] #bubble-title { color: #d1fae5; font-size: 12.5px; -webkit-line-clamp: 1; }
 #bubble[data-kind=completed]::before {
   content: "✓";
@@ -215,7 +216,8 @@ body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
   --bubble-outline: var(--sk-say-edge);
 }
 #bubble[data-kind=say] header::before,
-#bubble[data-kind=say] time { display: none; }
+#bubble[data-kind=say] time,
+#bubble[data-kind=say] .sk-steps { display: none; }
 #bubble[data-kind=say] #bubble-title { color: var(--sk-say-ink); }
 #bubble[data-kind=say] #bubble-detail { color: var(--sk-say-sub); }
 #bubble[data-kind=say]::before { background: var(--sk-say); }
@@ -301,6 +303,66 @@ body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
 .fl .sk-say { left: auto; right: 206px; transform-origin: 100% 60%; }
 .fl .sk-say::before { left: auto; right: -5px; border-radius: 0 2px 0 0; border-left-width: 0; border-bottom-width: 0; border-right-width: 1px; border-top-width: 1px; }
 
+/* ---------- task step progress segments (Task B) ---------- */
+.sk-steps {
+  grid-area: pg;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.sk-steps[hidden] { display: none; }
+.sk-steps-lbl {
+  flex: none;
+  color: var(--sk-sub);
+  font-size: 10.5px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.sk-steps-more {
+  flex: none;
+  color: var(--sk-sub);
+  opacity: .55;
+  font-size: 11px;
+  line-height: 1;
+}
+.sk-steps-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.sk-seg {
+  height: 4px;
+  flex: 1;
+  max-width: 24px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--bubble-accent) 72%, transparent);
+}
+.sk-seg.cur {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bubble-accent) 45%, transparent), var(--bubble-accent), color-mix(in srgb, var(--bubble-accent) 45%, transparent)) 0/220% 100%;
+  animation: sk-seg-flow 1.2s linear infinite;
+}
+@keyframes sk-seg-flow {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.sk-steps-fail {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgb(239 68 68 / 18%);
+  color: #f87171;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+body.warm .sk-seg { background: color-mix(in srgb, var(--bubble-accent) 68%, transparent); }
+body.warm .sk-steps-fail { background: rgb(220 60 60 / 14%); color: #dc2626; }
+
 @media (prefers-reduced-motion: reduce) {
-  #pet, .sk-fx, .sk-say { animation: none !important; transition: none !important; }
+  #pet, .sk-fx, .sk-say, .sk-seg.cur { animation: none !important; transition: none !important; }
 }
