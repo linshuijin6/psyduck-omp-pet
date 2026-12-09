@@ -1,0 +1,7 @@
+{
+    "id": "psyduck-xmas",
+    "displayName": "Psyduck (Christmas)",
+    "description": "Psyduck v5 sheet with a Santa hat drawn on every frame (renderer/generate-xmas-hat.py). Switched on automatically from Dec 20 to Dec 26 by the remote extension.",
+    "spriteVersionNumber": 2,
+    "spritesheetPath": "spritesheet.png"
+}

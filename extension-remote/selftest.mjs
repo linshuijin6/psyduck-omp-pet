@@ -19,10 +19,14 @@ delete process.env.OMP_PET_RELAY_URL;
 delete process.env.OMP_PET_RELAY_TOKEN;
 
 const sent = []; // { path, body }
+const runtime = { selectedPetId: "psyduck", pets: [{ id: "psyduck" }, { id: "psyduck-xmas" }] };
 globalThis.fetch = async (url, init = {}) => {
   const body = init.body ? JSON.parse(init.body) : null;
-  sent.push({ path: new URL(url).pathname, body });
-  return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  const path = new URL(url).pathname;
+  sent.push({ path, body });
+  if (path === "/v1/control" && body?.action === "select") runtime.selectedPetId = body.petId;
+  const data = path === "/v1/status" ? { ...runtime, visible: true, activeAgents: 0, pendingApprovals: 0 } : undefined;
+  return new Response(JSON.stringify({ ok: true, ...(data ? { data } : {}) }), { status: 200 });
 };
 
 const handlers = new Map();
@@ -111,6 +115,25 @@ assert.match(notes.at(-1), /完成 2 个任务/, "today counts completed tasks")
 await pet("break 0");
 await pet("tz Not/AZone");
 assert.match(notes.at(-1), /当前时区: Asia\/Shanghai/);
+
+// Seasonal outfit: on once per season, off again afterwards.
+const selects = () => sent.filter(s => s.path === "/v1/control" && s.body.action === "select").map(s => s.body.petId);
+assert.deepEqual(selects(), [], "no outfit outside the season");
+const realNow = Date.now;
+Date.now = () => Date.UTC(2026, 11, 21, 4, 0);
+await fire("session_start");
+await sleep(300);
+assert.deepEqual(selects(), ["psyduck-xmas"], "puts the hat on in season");
+runtime.selectedPetId = "psyduck"; // user switches back by hand
+await fire("session_start");
+await sleep(300);
+assert.deepEqual(selects(), ["psyduck-xmas"], "respects a manual switch within the season");
+runtime.selectedPetId = "psyduck-xmas";
+Date.now = () => Date.UTC(2026, 11, 27, 4, 0);
+await fire("session_start");
+await sleep(300);
+assert.deepEqual(selects(), ["psyduck-xmas", "psyduck"], "takes the hat off after the season");
+Date.now = realNow;
 
 await fire("session_shutdown");
 assert.equal(companionEvents().at(-1).type, "client.goodbye", "shutdown removes the companion bubble");

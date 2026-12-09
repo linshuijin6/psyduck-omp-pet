@@ -37,6 +37,9 @@ const LATE_FROM_MINUTE = 23 * 60 + 30;
 const LATE_UNTIL_MINUTE = 5 * 60;
 const LATE_REPEAT_MS = 60 * 60_000;
 const COMPANION_TICK_MS = 60_000;
+/** Seasonal outfit: base pet, outfit pet, and the local dates (MM-DD, inclusive) it is worn. */
+const SEASONAL = { base: "psyduck", outfit: "psyduck-xmas", from: "12-20", to: "12-26" } as const;
+const SEASONAL_CHECK_MS = 10 * 60_000;
 
 const ANIMATION_STATES = [
   "idle",
@@ -62,6 +65,8 @@ interface RemoteConfig {
   breakMinutes: number;
   /** IANA time zone used for greetings and the daily summary. */
   timeZone: string;
+  /** Wear seasonal outfits (Christmas hat from Dec 20 to Dec 26). Default on. */
+  seasonal: boolean;
 }
 
 interface PetSummary {
@@ -370,6 +375,9 @@ interface DayStats {
 }
 
 interface CompanionState {
+  /** Year the seasonal outfit was put on automatically, and the pet it replaced. */
+  seasonalYear?: string;
+  seasonalFrom?: string;
   today: DayStats;
   yesterday?: DayStats;
   greetedOn?: string;
@@ -497,6 +505,15 @@ class Companion {
 
   async stats(now = Date.now()): Promise<CompanionState> {
     return this.#update(() => undefined, now);
+  }
+
+  /** Read-modify-write of the shared state file; the callback's return value is passed through. */
+  async mutate<T>(fn: (state: CompanionState) => T, now = Date.now()): Promise<T> {
+    let result!: T;
+    await this.#update(state => {
+      result = fn(state);
+    }, now);
+    return result;
   }
 
   /** Decide whether to say something now; at most one line per call. */
@@ -653,6 +670,7 @@ async function loadConfig(): Promise<RemoteConfig> {
     companion: fileCfg.companion !== false,
     breakMinutes: validBreakMinutes(fileCfg.breakMinutes) ?? DEFAULT_BREAK_MINUTES,
     timeZone: validTimeZone(fileCfg.timeZone) ?? DEFAULT_TIME_ZONE,
+    seasonal: fileCfg.seasonal !== false,
   };
 }
 
@@ -695,7 +713,9 @@ class RemotePetBridge {
     companion: true,
     breakMinutes: DEFAULT_BREAK_MINUTES,
     timeZone: DEFAULT_TIME_ZONE,
+    seasonal: true,
   };
+  #seasonalCheckedAt = 0;
   #companion = new Companion(
     (title, detail, animation) => this.say(title, detail, animation),
     () => this.#config,
@@ -722,6 +742,7 @@ class RemotePetBridge {
       companion: patch.companion !== undefined ? patch.companion : current.companion,
       breakMinutes: patch.breakMinutes !== undefined ? patch.breakMinutes : current.breakMinutes,
       timeZone: patch.timeZone !== undefined ? patch.timeZone : current.timeZone,
+      seasonal: patch.seasonal !== undefined ? patch.seasonal : current.seasonal,
     };
     await saveConfig(next);
     this.#config = next;
@@ -911,6 +932,69 @@ class RemotePetBridge {
     }
   }
 
+  /**
+   * Put the seasonal outfit on once per season (only if the base pet is showing and the
+   * outfit pack is installed), and take it off again after the season if we put it on.
+   * A pet the user picks by hand is never overridden.
+   */
+  async seasonal(force = false, now = Date.now()): Promise<string | null> {
+    const cfg = this.#config;
+    if (!this.#connected || !cfg.enabled || !cfg.token || !cfg.seasonal) return null;
+    if (!force && now - this.#seasonalCheckedAt < SEASONAL_CHECK_MS) return null;
+    this.#seasonalCheckedAt = now;
+    const clock = localClock(now, cfg.timeZone);
+    const mmdd = clock.date.slice(5);
+    const year = clock.date.slice(0, 4);
+    const inSeason = mmdd >= SEASONAL.from && mmdd <= SEASONAL.to;
+    let status: RuntimeStatus | undefined;
+    try {
+      status = (await this.request<RuntimeStatus>("/v1/status", { method: "GET" }, cfg)).data;
+    } catch {
+      return null;
+    }
+    if (!status) return null;
+    const selected = status.selectedPetId;
+    const installed = (status.pets ?? []).some(p => p.id === SEASONAL.outfit);
+    const select = async (petId: string) => {
+      await this.request("/v1/control", { method: "POST", body: JSON.stringify({ action: "select", petId }) }, cfg);
+    };
+    if (inSeason && installed && selected === SEASONAL.base) {
+      const claim = await this.#companion.mutate(s => {
+        if (s.seasonalYear === year) return false;
+        s.seasonalYear = year;
+        s.seasonalFrom = SEASONAL.base;
+        return true;
+      }, now);
+      if (!claim) return null;
+      try {
+        await select(SEASONAL.outfit);
+      } catch {
+        await this.#companion.mutate(s => {
+          delete s.seasonalYear;
+          delete s.seasonalFrom;
+        }, now);
+        return null;
+      }
+      if (cfg.companion) void this.say("圣诞快乐！", "换上圣诞帽啦，陪你到 12 月 26 日", "jumping");
+      return SEASONAL.outfit;
+    }
+    if (!inSeason && selected === SEASONAL.outfit) {
+      const from = await this.#companion.mutate(s => {
+        const f = s.seasonalFrom;
+        delete s.seasonalFrom;
+        return f;
+      }, now);
+      if (!from) return null;
+      try {
+        await select(from);
+      } catch {
+        return null;
+      }
+      return from;
+    }
+    return null;
+  }
+
   get companion(): Companion {
     return this.#companion;
   }
@@ -1062,7 +1146,10 @@ class RemotePetBridge {
         this.enqueue("background.snapshot", ctx, { jobs });
       }
       this.syncActivity(ctx);
-      if (!this.#live.active) this.#companion.tick();
+      if (!this.#live.active) {
+        this.#companion.tick();
+        void this.seasonal();
+      }
     }
   }
 
@@ -1110,6 +1197,7 @@ function helpText(): string {
     "  /pet break <分钟>         连续干活多久提醒休息（默认 90，0 为关闭）",
     "  /pet tz <时区>            问候与小结用的时区（默认 Asia/Shanghai）",
     "  /pet today                查看今天一起完成的任务统计",
+    "  /pet seasonal on|off      节日换装（12/20 到 12/26 自动戴圣诞帽，也可 /pet use psyduck-xmas）",
     "  /pet say <一句话>         让桌宠说一句话（测试用）",
   ].join("\n");
 }
@@ -1220,6 +1308,17 @@ export default function ompPetRemoteExtension(pi: ExtensionAPI): void {
             }
             await bridge.updateConfig({ timeZone: zone });
             notify(ctx, `时区已设为 ${zone}，现在是 ${localClock(Date.now(), zone).hhmm}`, "info");
+            return;
+          }
+
+          case "seasonal": {
+            if (rest !== "on" && rest !== "off") {
+              const cfg = await bridge.getConfig(true);
+              notify(ctx, `节日换装当前${cfg.seasonal ? "已开启" : "已关闭"}（圣诞帽 12/20 到 12/26），用法: /pet seasonal on|off`, "info");
+              return;
+            }
+            await bridge.updateConfig({ seasonal: rest === "on" });
+            notify(ctx, rest === "on" ? "已开启节日换装" : "已关闭节日换装（可用 /pet use psyduck 换回）", "info");
             return;
           }
 
@@ -1345,7 +1444,10 @@ export default function ompPetRemoteExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", async (_event, ctx) => {
-    if (await bridge.connect(ctx, false)) bridge.companion.greetSoon();
+    if (await bridge.connect(ctx, false)) {
+      bridge.companion.greetSoon();
+      void bridge.seasonal(true);
+    }
   });
 
   pi.on("agent_start", (_event, ctx) => {
