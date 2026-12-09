@@ -40,6 +40,31 @@ const COMPANION_TICK_MS = 60_000;
 /** Seasonal outfit: base pet, outfit pet, and the local dates (MM-DD, inclusive) it is worn. */
 const SEASONAL = { base: "psyduck", outfit: "psyduck-xmas", from: "12-20", to: "12-26" } as const;
 const SEASONAL_CHECK_MS = 10 * 60_000;
+const DEFAULT_FOCUS_MINUTES = 25;
+const FOCUS_BREAK_MINUTES = 5;
+const FOCUS_MIN_MINUTES = 1;
+const FOCUS_MAX_MINUTES = 120;
+
+function focusMinuteMs(): number {
+  const v = Number(process.env.OMP_PET_FOCUS_MINUTE_MS);
+  return Number.isFinite(v) && v >= 10 && v <= 60_000 ? v : 60_000;
+}
+
+function validFocusMinutes(value: unknown): number | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const s = typeof value === "string" ? value.trim() : String(value);
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n >= FOCUS_MIN_MINUTES && n <= FOCUS_MAX_MINUTES ? n : null;
+}
+
+interface FocusState {
+  phase: "focus" | "break";
+  startedAt: number;
+  endsAt: number;
+  plannedMinutes: number;
+  breakMinutes: number;
+}
 
 const ANIMATION_STATES = [
   "idle",
@@ -372,6 +397,7 @@ interface DayStats {
   workMs: number;
   longestMs: number;
   failures: number;
+  focusMs?: number;
 }
 
 interface CompanionState {
@@ -389,7 +415,7 @@ interface CompanionState {
 }
 
 function emptyDay(date: string): DayStats {
-  return { date, tasks: 0, workMs: 0, longestMs: 0, failures: 0 };
+  return { date, tasks: 0, workMs: 0, longestMs: 0, failures: 0, focusMs: 0 };
 }
 
 /** Local calendar date and minute of day in the configured time zone. */
@@ -453,13 +479,23 @@ class Companion {
 
   readonly speak: (title: string, detail: string | null, animation?: string) => Promise<boolean>;
   readonly config: () => RemoteConfig;
+  readonly isFocusing: () => boolean;
 
   constructor(
     speak: (title: string, detail: string | null, animation?: string) => Promise<boolean>,
     config: () => RemoteConfig,
+    isFocusing: () => boolean = () => false,
   ) {
     this.speak = speak;
     this.config = config;
+    this.isFocusing = isFocusing;
+  }
+
+  async recordFocus(durationMs: number, now = Date.now()): Promise<void> {
+    if (durationMs <= 0) return;
+    await this.#update(state => {
+      state.today.focusMs = (state.today.focusMs ?? 0) + durationMs;
+    }, now);
   }
 
   /** Called for every omp event the bridge sees. */
@@ -546,6 +582,7 @@ class Companion {
           undo: s => delete s.lateAt,
         };
       } else if (
+        !this.isFocusing() &&
         breakMs > 0 &&
         state.streakStart &&
         now - state.streakStart >= breakMs &&
@@ -577,6 +614,7 @@ class Companion {
     ) {
       const t = state.today;
       const parts = [`完成 ${t.tasks} 个任务`, `一起干活 ${formatDuration(t.workMs)}`, `最长一次 ${formatDuration(t.longestMs)}`];
+      if ((t.focusMs ?? 0) >= 60_000) parts.push(`专注 ${formatDuration(t.focusMs ?? 0)}`);
       if (t.failures > 0) parts.push(`翻车 ${t.failures} 次`);
       line = {
         title: "今天辛苦啦",
@@ -719,9 +757,13 @@ class RemotePetBridge {
   #companion = new Companion(
     (title, detail, animation) => this.say(title, detail, animation),
     () => this.#config,
+    () => this.#focus !== null,
   );
   readonly #companionInstance = `companion-${randomUUID().slice(0, 8)}`;
   #sayTimer: NodeJS.Timeout | null = null;
+  #focus: FocusState | null = null;
+  #focusKeepalive: NodeJS.Timeout | null = null;
+  #focusEndTimer: NodeJS.Timeout | null = null;
   #configLoaded = false;
 
   async getConfig(forceReload = false): Promise<RemoteConfig> {
@@ -1059,17 +1101,161 @@ class RemotePetBridge {
     }
   }
 
-  #companionEvent(type: string, payload?: Record<string, unknown>): PetEventEnvelope {
+  #companionEvent(type: string, payload?: Record<string, unknown>, sessionId = "companion"): PetEventEnvelope {
     return {
       protocolVersion: PROTOCOL_VERSION,
       source: EVENT_SOURCE,
       timestamp: Date.now(),
       instanceId: this.#companionInstance,
-      sessionId: "companion",
+      sessionId,
       sequence: ++this.#sequence,
       type,
       ...(payload ? { payload } : {}),
     };
+  }
+
+  focusStatus(): { phase: "focus" | "break"; remainingMinutes: number; plannedMinutes: number } | null {
+    if (!this.#focus) return null;
+    return {
+      phase: this.#focus.phase,
+      remainingMinutes: this.#focusRemainingMinutes(this.#focus),
+      plannedMinutes: this.#focus.plannedMinutes,
+    };
+  }
+
+  #focusRemainingMinutes(f: FocusState, now = Date.now()): number {
+    const unit = focusMinuteMs();
+    const remMs = Math.max(0, f.endsAt - now);
+    if (remMs <= unit) return 1;
+    return Math.max(1, Math.floor(remMs / unit));
+  }
+
+  #focusTitle(f: FocusState, now = Date.now()): string {
+    const rem = this.#focusRemainingMinutes(f, now);
+    return f.phase === "focus" ? `🍅 专注中 · 还剩 ${rem} 分` : `☕ 休息中 · 还剩 ${rem} 分`;
+  }
+
+  #clearFocusTimers(): void {
+    if (this.#focusKeepalive) {
+      clearInterval(this.#focusKeepalive);
+      this.#focusKeepalive = null;
+    }
+    if (this.#focusEndTimer) {
+      clearTimeout(this.#focusEndTimer);
+      this.#focusEndTimer = null;
+    }
+  }
+
+  async #sendFocusEvents(events: PetEventEnvelope[]): Promise<boolean> {
+    const cfg = this.#config;
+    if (!cfg.enabled || !cfg.token) return false;
+    try {
+      await this.request(
+        "/v1/events",
+        {
+          method: "POST",
+          body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION, events }),
+        },
+        cfg,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async #pushFocusJob(): Promise<boolean> {
+    const f = this.#focus;
+    if (!f) return false;
+    const job = {
+      id: "focus",
+      type: "focus",
+      title: this.#focusTitle(f),
+      startedAt: f.startedAt,
+    };
+    return this.#sendFocusEvents([this.#companionEvent("background.snapshot", { jobs: [job] }, "focus")]);
+  }
+
+  async #goodbyeFocus(): Promise<void> {
+    await this.#sendFocusEvents([
+      this.#companionEvent("background.snapshot", { jobs: [] }, "focus"),
+      this.#companionEvent("client.goodbye", undefined, "focus"),
+    ]);
+  }
+
+  #scheduleFocusPhase(f: FocusState, onDone: () => Promise<void>): void {
+    this.#clearFocusTimers();
+    const unit = focusMinuteMs();
+    const durationMs = Math.max(10, f.endsAt - Date.now());
+    const keepMs = Math.min(HEARTBEAT_MS, Math.max(40, Math.floor(unit / 2)));
+    this.#focusKeepalive = setInterval(() => {
+      void this.#pushFocusJob();
+    }, keepMs);
+    this.#focusKeepalive.unref?.();
+    this.#focusEndTimer = setTimeout(() => {
+      void onDone();
+    }, durationMs);
+    this.#focusEndTimer.unref?.();
+  }
+
+  async startFocus(minutes = DEFAULT_FOCUS_MINUTES, breakMinutes = FOCUS_BREAK_MINUTES): Promise<boolean> {
+    await this.getConfig(true);
+    if (!this.#config.enabled || !this.#config.token) return false;
+    this.#clearFocusTimers();
+    const unit = focusMinuteMs();
+    const now = Date.now();
+    this.#focus = {
+      phase: "focus",
+      startedAt: now,
+      endsAt: now + minutes * unit,
+      plannedMinutes: minutes,
+      breakMinutes,
+    };
+    const ok = await this.#pushFocusJob();
+    if (!ok) {
+      this.#focus = null;
+      return false;
+    }
+    this.#scheduleFocusPhase(this.#focus, () => this.#onFocusComplete());
+    return true;
+  }
+
+  async #onFocusComplete(): Promise<void> {
+    const prev = this.#focus;
+    if (!prev || prev.phase !== "focus") return;
+    this.#clearFocusTimers();
+    this.#focus = null;
+    await this.#goodbyeFocus();
+    await this.#companion.recordFocus(prev.plannedMinutes * 60_000);
+    await this.say(`专注 ${prev.plannedMinutes} 分钟完成！`, `休息 ${prev.breakMinutes} 分钟吧`, "jumping", true);
+    const unit = focusMinuteMs();
+    const now = Date.now();
+    this.#focus = {
+      phase: "break",
+      startedAt: now,
+      endsAt: now + prev.breakMinutes * unit,
+      plannedMinutes: prev.plannedMinutes,
+      breakMinutes: prev.breakMinutes,
+    };
+    await this.#pushFocusJob();
+    this.#scheduleFocusPhase(this.#focus, () => this.#onBreakComplete());
+  }
+
+  async #onBreakComplete(): Promise<void> {
+    const prev = this.#focus;
+    if (!prev || prev.phase !== "break") return;
+    this.#clearFocusTimers();
+    this.#focus = null;
+    await this.#goodbyeFocus();
+    await this.say("休息结束～", null, "waving", true);
+  }
+
+  async stopFocus(): Promise<boolean> {
+    if (!this.#focus) return false;
+    this.#clearFocusTimers();
+    this.#focus = null;
+    await this.#goodbyeFocus();
+    return true;
   }
 
   async disconnect(ctx?: ExtensionContext): Promise<void> {
@@ -1077,6 +1263,7 @@ class RemotePetBridge {
     this.#stopHeartbeat();
     this.#clearApprovalNudge();
     this.#companion.stop();
+    if (this.#focus) await this.stopFocus();
     if (this.#sayTimer) await this.#unsay();
     if (current && this.#connected && this.#config.token) {
       try {
@@ -1197,6 +1384,7 @@ function helpText(): string {
     "  /pet break <分钟>         连续干活多久提醒休息（默认 90，0 为关闭）",
     "  /pet tz <时区>            问候与小结用的时区（默认 Asia/Shanghai）",
     "  /pet today                查看今天一起完成的任务统计",
+    "  /pet focus [分钟|stop]    番茄专注计时（默认 25 分钟，完成后自动 5 分钟休息）",
     "  /pet seasonal on|off      节日换装（12/20 到 12/26 自动戴圣诞帽，也可 /pet use psyduck-xmas）",
     "  /pet say <一句话>         让桌宠说一句话（测试用）",
   ].join("\n");
@@ -1325,10 +1513,42 @@ export default function ompPetRemoteExtension(pi: ExtensionAPI): void {
           case "today": {
             const state = await bridge.companion.stats();
             const t = state.today;
+            const focusPart = (t.focusMs ?? 0) > 0 ? ` · 专注 ${formatDuration(t.focusMs ?? 0)}` : "";
             notify(
               ctx,
-              `今天（${t.date}）：完成 ${t.tasks} 个任务 · 一起干活 ${formatDuration(t.workMs)} · 最长一次 ${formatDuration(t.longestMs)} · 失败 ${t.failures} 步`,
+              `今天（${t.date}）：完成 ${t.tasks} 个任务 · 一起干活 ${formatDuration(t.workMs)} · 最长一次 ${formatDuration(t.longestMs)}${focusPart} · 失败 ${t.failures} 步`,
               "info",
+            );
+            return;
+          }
+
+          case "focus": {
+            const arg = rest.toLowerCase();
+            if (arg === "stop") {
+              const stopped = await bridge.stopFocus();
+              notify(ctx, stopped ? "已结束番茄专注" : "当前没有正在进行的专注计时", "info");
+              return;
+            }
+            if (!arg) {
+              const st = bridge.focusStatus();
+              if (st) {
+                const label = st.phase === "focus" ? `🍅 专注中 · 还剩 ${st.remainingMinutes} 分` : `☕ 休息中 · 还剩 ${st.remainingMinutes} 分`;
+                notify(ctx, `${label}（运行 /pet focus stop 可提前结束）`, "info");
+              } else {
+                notify(ctx, "用法: /pet focus <分钟>（默认 25，可填 5–120，如 /pet focus 25 或 /pet focus start）或 /pet focus stop", "info");
+              }
+              return;
+            }
+            const minutes = arg === "start" ? DEFAULT_FOCUS_MINUTES : validFocusMinutes(arg);
+            if (minutes === null) {
+              notify(ctx, "分钟数需为 1–120 的整数（推荐 5–120），用法: /pet focus 25 或 /pet focus stop", "warning");
+              return;
+            }
+            const ok = await bridge.startFocus(minutes, FOCUS_BREAK_MINUTES);
+            notify(
+              ctx,
+              ok ? `🍅 开始专注 ${minutes} 分钟！完成后提醒休息 ${FOCUS_BREAK_MINUTES} 分钟` : "无法连接桌宠中继，请先确认 /pet doctor 正常",
+              ok ? "info" : "warning",
             );
             return;
           }

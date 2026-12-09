@@ -135,7 +135,55 @@ await sleep(300);
 assert.deepEqual(selects(), ["psyduck-xmas", "psyduck"], "takes the hat off after the season");
 Date.now = realNow;
 
+// Pomodoro focus mode (Task D): background.snapshot on sessionId "focus", completion say + break + goodbye, and stop.
+await pet("focus");
+assert.match(notes.at(-1), /用法: \/pet focus/, "focus without args shows usage when idle");
+process.env.OMP_PET_FOCUS_MINUTE_MS = "35";
+const focusEvents = () => events().filter(e => e.instanceId.startsWith("companion-") && e.sessionId === "focus");
+await pet("focus 2");
+const firstSnap = focusEvents().find(e => e.type === "background.snapshot");
+assert.ok(firstSnap, "focus start sends background.snapshot");
+assert.equal(firstSnap.sessionId, "focus", "focus uses dedicated sessionId");
+assert.match(firstSnap.payload.jobs[0].title, /^🍅 专注中/, "focus job title starts with tomato");
+assert.ok(!events().some(e => e.type === "client.snapshot" && e.instanceId.startsWith("companion-")), "companion client never sends client.snapshot");
+await pet("focus");
+assert.match(notes.at(-1), /^🍅 专注中/, "focus without args shows remaining time while active");
+
+// Wait for 2-unit focus (~70ms) to finish and enter 5-unit break (~175ms)
+await sleep(140);
+assert.ok(focusEvents().some(e => e.type === "client.goodbye"), "focus end sends client.goodbye on focus session");
+assert.ok(
+  companionEvents().some(e => e.type === "tool.started" && /专注 2 分钟完成/.test(e.payload?.title ?? "")),
+  "focus completion speaks celebratory line",
+);
+assert.ok(
+  focusEvents().some(e => e.type === "background.snapshot" && e.payload?.jobs?.[0]?.title?.startsWith("☕ 休息中")),
+  "focus completion enters break phase",
+);
+await pet("today");
+assert.match(notes.at(-1), /专注 2 分钟/, "today includes completed focus time");
+
+// Wait for break (~175ms) to finish
+await sleep(260);
+assert.ok(
+  companionEvents().some(e => e.type === "tool.started" && /休息结束/.test(e.payload?.title ?? "")),
+  "break completion speaks end line",
+);
+assert.equal(focusEvents().at(-1).type, "client.goodbye", "break end sends client.goodbye");
+
+// Stop cancels an active focus immediately with goodbye
+const goodbyesBeforeStop = focusEvents().filter(e => e.type === "client.goodbye").length;
+await pet("focus 10");
+await sleep(30);
+await pet("focus stop");
+assert.equal(
+  focusEvents().filter(e => e.type === "client.goodbye").length,
+  goodbyesBeforeStop + 1,
+  "focus stop sends client.goodbye",
+);
+delete process.env.OMP_PET_FOCUS_MINUTE_MS;
+
 await fire("session_shutdown");
 assert.equal(companionEvents().at(-1).type, "client.goodbye", "shutdown removes the companion bubble");
 fs.rmSync(home, { recursive: true, force: true });
-console.log("OK: progress details, reactions and companion lines behave as expected.");
+console.log("OK: progress details, reactions, companion lines and focus mode behave as expected.");
