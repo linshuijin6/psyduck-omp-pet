@@ -40,7 +40,7 @@ def hat(width, flop=1):
     cx=W/2; by=H-12           # brim centre
     bw=width*0.86
     x0,x1=cx-bw/2+3,cx+bw/2-3
-    tip=(cx+flop*bw*0.62, by-40)
+    tip=(cx+bw*0.62, by-40)
     left=bez((x0,by),(cx-bw*0.18,by-44),tip)
     right=bez(tip,(cx+bw*0.30,by-26),(x1,by))
     cone=[(x*S,y*S) for x,y in left+right]
@@ -51,7 +51,7 @@ def hat(width, flop=1):
     d.polygon(shade,fill='#b01f2e')
     d.line(cone+[cone[0]],fill=OUT,width=int(1.6*S),joint='curve')
     # highlight
-    hl=bez((cx-bw*0.22,by-6),(cx-bw*0.16,by-26),(cx+flop*bw*0.05,by-34),12)
+    hl=bez((cx-bw*0.22,by-6),(cx-bw*0.16,by-26),(cx+bw*0.05,by-34),12)
     d.line([(x*S,y*S) for x,y in hl],fill='#f2697a',width=int(1.6*S))
     # brim
     bh=10
@@ -61,6 +61,8 @@ def hat(width, flop=1):
     pr=5.2
     d.ellipse([(tip[0]-pr)*S,(tip[1]-pr)*S,(tip[0]+pr)*S,(tip[1]+pr)*S],fill='#ffffff',outline=OUT,width=int(1.6*S))
     d.ellipse([(tip[0]-pr+2)*S,(tip[1]+0.5)*S,(tip[0]+pr-1.5)*S,(tip[1]+pr-1.6)*S],fill='#e4e7ee')
+    if flop < 0:
+        im=im.transpose(Image.FLIP_LEFT_RIGHT)
     im=im.resize((W,H),Image.LANCZOS)
     return im,(cx,by)
 
