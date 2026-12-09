@@ -21,7 +21,7 @@
 | `ui-patch/verify-patch-budget.mjs` | *(仅仓库校验用)* | 离线 Node.js 校验器：验证所有 JS 替换命中、语法合法与 Brotli 体积预算 |
 | `relay/*.ps1` | `~/.omp/omp-pet-relay/*.ps1` | 中继服务、保活守护与启停脚本（部署时保留本地 `relay-token.txt`） |
 | `renderer/` | `~/.omp/omp-pet-packs/` | 精灵图渲染 HTML、生成脚本与预览图 |
-| `extension-remote/omp-pet-remote.ts` | 远程 `vscode-3014:~/.omp/agent/extensions/omp-pet-remote.ts` | **实际在用的远程扩展**：经 SSH 反向隧道把 omp 事件推给 Windows relay；进度文案（第 N 步 · 失败 M）与反应动画（完成跳跃、连续失败、等待确认提醒）都在这里。改完运行 `node --experimental-strip-types extension-remote/selftest.mjs` 自测，部署后重启 omp 会话生效 |
+| `extension-remote/omp-pet-remote.ts` | 远程 `vscode-3014:~/.omp/agent/extensions/omp-pet-remote.ts` | **实际在用的远程扩展**：经 SSH 反向隧道把 omp 事件推给 Windows relay；进度文案（第 N 步 · 在跑测试 · 失败 M，工具名翻成大白话）、反应动画（完成跳跃、连续失败、等待确认提醒）和陪伴（早安晚安、久坐提醒、深夜提醒、今日小结，状态存在远程 `~/.omp/omp-pet-companion.json`，用 `/pet companion|break|tz|today|say` 调整）都在这里。改完运行 `node --experimental-strip-types extension-remote/selftest.mjs` 自测，部署后重启 omp 会话生效 |
 | `extension/` | `~/.omp/agent/extensions/omp-pet/` *(只读参考)* | 上游 OMP `/pet` 扩展源码与 `ANIMATION_TIMING.md` 帧时序规范 |
 | `docs/factory-runtime-reference/` | *(从原厂 exe 解压的只读参考)* | 原厂 `orig-style.css` / `orig-main.js`，供修改 UI 补丁时精确对照 |
 | `docs/idle-roaming-agent-prompt.md` | *(设计规范)* | 空闲自主巡游状态机规范 |

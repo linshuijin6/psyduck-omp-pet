@@ -21,6 +21,22 @@ const LONG_TASK_MS = 5 * 60_000;
 const FAILURE_STREAK_REACTION = 2;
 const APPROVAL_NUDGE_MS = 60_000;
 const APPROVAL_NUDGE_MAX = 3;
+/** Companion lines: shared state file (all omp sessions on this host share it). */
+const COMPANION_PATH = join(homedir(), ".omp", "omp-pet-companion.json");
+/** How long a companion line stays on screen. */
+const SAY_MS = 8000;
+/** Wait after a task completes before speaking, so the completion jump plays first. */
+const SAY_AFTER_COMPLETION_MS = 4000;
+/** An idle gap this long ends a work streak (for break reminders). */
+const BREAK_GAP_MS = 15 * 60_000;
+const DEFAULT_BREAK_MINUTES = 90;
+const DEFAULT_TIME_ZONE = "Asia/Shanghai";
+const SUMMARY_FROM_MINUTE = 18 * 60;
+const SUMMARY_MIN_TASKS = 3;
+const LATE_FROM_MINUTE = 23 * 60 + 30;
+const LATE_UNTIL_MINUTE = 5 * 60;
+const LATE_REPEAT_MS = 60 * 60_000;
+const COMPANION_TICK_MS = 60_000;
 
 const ANIMATION_STATES = [
   "idle",
@@ -40,6 +56,12 @@ interface RemoteConfig {
   enabled: boolean;
   /** Let the pet react to task progress (celebrate, frustration, nudges). Default on. */
   reactions: boolean;
+  /** Companion lines: greetings, break reminders, late-night nudges, daily summary. Default on. */
+  companion: boolean;
+  /** Remind to take a break after this many minutes of continuous work; 0 turns it off. */
+  breakMinutes: number;
+  /** IANA time zone used for greetings and the daily summary. */
+  timeZone: string;
 }
 
 interface PetSummary {
@@ -106,6 +128,62 @@ function isCommandTool(name: string): boolean {
   return ["bash", "shell", "exec", "exec_command", "powershell", "eval", "python"].includes(name.toLowerCase());
 }
 
+/** Plain-language phrases for tool names, shown as the bubble's status line. */
+const TOOL_PHRASES: Record<string, string> = {
+  read: "在读文件",
+  edit: "在改代码",
+  write: "在写文件",
+  grep: "在搜代码",
+  glob: "在找文件",
+  find: "在找文件",
+  ls: "在看目录",
+  lsp: "在查代码结构",
+  notebook: "在改 Notebook",
+  inspect_image: "在看图片",
+  browser: "在用浏览器",
+  computer: "在操作桌面",
+  task: "派子代理去干活",
+  wait: "在等子代理回来",
+  await: "在等子代理回来",
+  todo: "在列计划",
+  web_search: "在网上查资料",
+  fetch: "在看网页",
+  web_fetch: "在看网页",
+  ask: "在等你回答",
+};
+
+/** Guess what a shell command is doing, so the bubble says "在跑测试" instead of "已运行命令". */
+function describeCommand(command: string): string {
+  const c = command.toLowerCase();
+  if (/\b(pytest|jest|vitest|mocha|unittest|selftest|ctest)\b|\b(go|cargo|npm|pnpm|yarn|bun|deno) (run )?test\b/.test(c)) return "在跑测试";
+  if (/\b(npm|pnpm|yarn|bun|pip3?|uv|conda|mamba|apt(-get)?|brew) (install|add|i|sync)\b/.test(c)) return "在装依赖";
+  if (/\b(make|cmake|tsc|webpack|ninja)\b|\b(cargo|go|npm|pnpm|yarn|vite|bun) (run )?build\b/.test(c)) return "在构建";
+  if (/\bgit (commit|push|pull|merge|rebase|checkout|switch|clone|fetch|cherry-pick|stash)\b/.test(c)) return "在弄 Git";
+  if (/\bgit (status|diff|log|show|blame)\b/.test(c)) return "在看改动";
+  if (/\b(nvidia-smi|squeue|sbatch|srun|scancel|qsub|qstat)\b/.test(c)) return "在看集群任务";
+  if (/\b(docker|podman|kubectl)\b/.test(c)) return "在弄容器";
+  if (/\b(curl|wget|ssh|scp|rsync)\b/.test(c)) return "在连网络";
+  if (/\b(sleep|wait|tail -f)\b/.test(c)) return "在等命令跑完";
+  if (/\b(ls|cat|head|tail|find|grep|rg|wc|tree|du|df)\b/.test(c)) return "在翻文件";
+  if (/\b(python3?|node|bun|bash|sh|ruby|perl|rscript|julia)\s+\S+/.test(c)) return "在跑脚本";
+  return "在跑命令";
+}
+
+/** Plain-language status line for a tool call. */
+export function describeTool(toolName: unknown, argsValue?: unknown): string {
+  const name = typeof toolName === "string" ? toolName.trim() : "";
+  const lower = name.toLowerCase();
+  if (isCommandTool(lower)) {
+    const args = record(argsValue);
+    const command = typeof args?.command === "string" ? args.command : typeof args?.cmd === "string" ? args.cmd : "";
+    if (lower === "python" && !command) return "在跑 Python";
+    return command ? describeCommand(command) : "在跑命令";
+  }
+  if (TOOL_PHRASES[lower]) return TOOL_PHRASES[lower];
+  const safe = oneLine(name, 28);
+  return safe ? `在用 ${safe}` : "在干活";
+}
+
 function toolActivity(
   toolName: string,
   argsValue: unknown,
@@ -116,7 +194,7 @@ function toolActivity(
   const title = oneLine(resolvedIntent, TITLE_LIMIT);
   return {
     ...(title ? { title: redactSecrets(title) } : {}),
-    detail: isCommandTool(toolName) ? "已运行命令" : toolName,
+    detail: describeTool(toolName, args),
     startedAt: Date.now(),
     background: args?.async === true || args?.background === true,
     command: isCommandTool(toolName),
@@ -132,34 +210,37 @@ function backgroundJobPayload(
     return {
       id: oneLine(job.id, 80) ?? "job",
       type: oneLine(job.type, 24) ?? "task",
-      title: isCommandTool(job.type) ? "已运行命令" : (label ? redactSecrets(label) : "后台任务"),
+      title: label && !isCommandTool(job.type) ? redactSecrets(label) : isCommandTool(job.type) ? "后台命令" : "后台任务",
       startedAt: Number.isFinite(job.startTime) ? job.startTime : Date.now(),
     };
   });
 }
 
-function messageActivity(value: unknown): { title?: string; detail?: string; summary?: boolean } {
+function messageActivity(value: unknown): { title?: string; detail?: string; summary?: boolean; pin?: boolean } {
   const source = record(value);
   if (source?.role !== "assistant" || !Array.isArray(source.content)) return {};
   let title: string | null = null;
   let detail: string | null = null;
   let summary = false;
+  let pin = false;
   for (const raw of source.content) {
     const block = record(raw);
     if (block?.type === "toolCall") {
       const args = record(block.arguments);
       title = oneLine(args?.i, TITLE_LIMIT) ?? title;
-      detail = "已运行命令";
+      detail = describeTool(block.name ?? block.toolName, args);
       summary = false;
+      pin = true;
     } else if (block?.type === "thinking" && typeof block.thinking === "string") {
       const clean = oneLine(block.thinking.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, ""), DETAIL_LIMIT);
       if (clean) {
         detail = redactSecrets(clean);
         summary = true;
+        pin = false;
       }
     }
   }
-  return { ...(title ? { title: redactSecrets(title) } : {}), ...(detail ? { detail } : {}), ...(summary ? { summary: true } : {}) };
+  return { ...(title ? { title: redactSecrets(title) } : {}), ...(detail ? { detail } : {}), ...(summary ? { summary: true } : {}), ...(pin ? { pin: true } : {}) };
 }
 
 class LiveActivity {
@@ -242,10 +323,10 @@ class LiveActivity {
     }
   }
 
-  update(title?: string, detail?: string, summary = false): boolean {
+  update(title?: string, detail?: string, summary = false, pin = false): boolean {
     const previous = `${this.title}\n${this.detail}\n${this.commandDetail}`;
     if (summary) this.commandDetail = null;
-    else if (detail === "已运行命令") this.commandDetail = detail;
+    else if (pin && detail) this.commandDetail = detail;
     if (title) this.title = title;
     if (detail) this.detail = detail;
     for (const tool of this.tools.values()) {
@@ -280,6 +361,266 @@ class LiveActivity {
   }
 }
 
+interface DayStats {
+  date: string;
+  tasks: number;
+  workMs: number;
+  longestMs: number;
+  failures: number;
+}
+
+interface CompanionState {
+  today: DayStats;
+  yesterday?: DayStats;
+  greetedOn?: string;
+  summaryOn?: string;
+  lateAt?: number;
+  breakAt?: number;
+  streakStart?: number;
+  lastActiveAt?: number;
+}
+
+function emptyDay(date: string): DayStats {
+  return { date, tasks: 0, workMs: 0, longestMs: 0, failures: 0 };
+}
+
+/** Local calendar date and minute of day in the configured time zone. */
+export function localClock(now: number, timeZone: string): { date: string; minute: number; hhmm: string } {
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(now);
+  } catch {
+    return localClock(now, DEFAULT_TIME_ZONE);
+  }
+  const get = (type: string) => parts.find(p => p.type === type)?.value ?? "00";
+  const hour = Number(get("hour")) % 24;
+  const minute = Number(get("minute"));
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    minute: hour * 60 + minute,
+    hhmm: `${hour}:${String(minute).padStart(2, "0")}`,
+  };
+}
+
+/** "1 小时 40 分", "23 分钟", "不到 1 分钟". */
+export function formatDuration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return "不到 1 分钟";
+  if (minutes < 60) return `${minutes} 分钟`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} 小时 ${m} 分` : `${h} 小时`;
+}
+
+function pick<T>(items: readonly T[]): T {
+  return items[Math.floor(Math.random() * items.length)] as T;
+}
+
+function greeting(minute: number): string {
+  if (minute < 5 * 60) return "这么晚还来干活呀";
+  if (minute < 11 * 60) return "早呀！今天第一次见面";
+  if (minute < 14 * 60) return "中午好！今天第一次见面";
+  if (minute < 18 * 60) return "下午好！今天第一次见面";
+  return "晚上好！今天第一次见面";
+}
+
+/**
+ * Companion behaviour that lives entirely in the extension: greetings, break reminders,
+ * late-night nudges and a daily summary. State is shared through a small JSON file so
+ * several omp sessions on the same host greet and summarise only once.
+ */
+class Companion {
+  #op: Promise<unknown> = Promise.resolve();
+  #pendingFailures = 0;
+  #lastTick = 0;
+  #timer: NodeJS.Timeout | null = null;
+
+  readonly speak: (title: string, detail: string | null, animation?: string) => Promise<boolean>;
+  readonly config: () => RemoteConfig;
+
+  constructor(
+    speak: (title: string, detail: string | null, animation?: string) => Promise<boolean>,
+    config: () => RemoteConfig,
+  ) {
+    this.speak = speak;
+    this.config = config;
+  }
+
+  /** Called for every omp event the bridge sees. */
+  observe(type: string, turnStartedAt: number, _failureStreak: number, now = Date.now()): void {
+    if (type === "tool.failed") {
+      this.#pendingFailures += 1;
+    } else if (type === "agent.started") {
+      void this.#update(state => {
+        if (!state.streakStart || !state.lastActiveAt || now - state.lastActiveAt > BREAK_GAP_MS) state.streakStart = now;
+        state.lastActiveAt = now;
+      }, now);
+    } else if (type === "agent.completed") {
+      const duration = turnStartedAt > 0 ? Math.max(0, now - turnStartedAt) : 0;
+      const failures = this.#pendingFailures;
+      this.#pendingFailures = 0;
+      void this.#update(state => {
+        state.today.tasks += 1;
+        state.today.workMs += duration;
+        state.today.longestMs = Math.max(state.today.longestMs, duration);
+        state.today.failures += failures;
+        state.lastActiveAt = now;
+      }, now);
+      this.#later(() => this.check("completed"), SAY_AFTER_COMPLETION_MS);
+    }
+  }
+
+  /** Heartbeat hook while this session is idle; only the daily summary can fire here. */
+  tick(now = Date.now()): void {
+    if (now - this.#lastTick < COMPANION_TICK_MS) return;
+    this.#lastTick = now;
+    void this.check("tick", now);
+  }
+
+  /** Greet once per day, shortly after a session connects. */
+  greetSoon(delayMs = 1500): void {
+    this.#later(() => this.check("session"), delayMs);
+  }
+
+  stop(): void {
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = null;
+  }
+
+  async stats(now = Date.now()): Promise<CompanionState> {
+    return this.#update(() => undefined, now);
+  }
+
+  /** Decide whether to say something now; at most one line per call. */
+  async check(reason: "session" | "completed" | "tick", now = Date.now()): Promise<string | null> {
+    const cfg = this.config();
+    if (!cfg.companion) return null;
+    const clock = localClock(now, cfg.timeZone);
+    // claim() re-checks eligibility on the freshly read shared file and marks the line as said.
+    let line: { title: string; detail: string | null; animation?: string; claim: (s: CompanionState) => boolean; undo: (s: CompanionState) => void } | null = null;
+    const state = await this.stats(now);
+
+    if (reason === "session" && state.greetedOn !== clock.date) {
+      const y = state.yesterday;
+      line = {
+        title: greeting(clock.minute),
+        detail: y && y.tasks > 0 ? `昨天一起完成了 ${y.tasks} 个任务` : pick(["今天也一起加油", "有我在，放心干", "嘎～准备好了"]),
+        animation: "waving",
+        claim: s => s.greetedOn !== clock.date && ((s.greetedOn = clock.date), true),
+        undo: s => delete s.greetedOn,
+      };
+    } else if (reason === "completed") {
+      const late = clock.minute >= LATE_FROM_MINUTE || clock.minute < LATE_UNTIL_MINUTE;
+      const breakMs = cfg.breakMinutes * 60_000;
+      if (late && (!state.lateAt || now - state.lateAt >= LATE_REPEAT_MS)) {
+        line = {
+          title: `已经 ${clock.hhmm} 了，早点休息吧`,
+          detail: pick(["剩下的明天再说～", "头都要痛了……", "睡饱了脑子才转得动"]),
+          animation: "failed",
+          claim: s => (!s.lateAt || now - s.lateAt >= LATE_REPEAT_MS) && ((s.lateAt = now), true),
+          undo: s => delete s.lateAt,
+        };
+      } else if (
+        breakMs > 0 &&
+        state.streakStart &&
+        now - state.streakStart >= breakMs &&
+        (!state.breakAt || now - state.breakAt >= breakMs)
+      ) {
+        line = {
+          title: `已经连着干了 ${formatDuration(now - state.streakStart)}`,
+          detail: pick(["起来走走、喝口水吧", "伸个懒腰再继续？", "眼睛也要休息一下哦"]),
+          animation: "waving",
+          claim: s => {
+            if (s.breakAt && now - s.breakAt < breakMs) return false;
+            s.breakAt = now;
+            s.streakStart = now;
+            return true;
+          },
+          undo: s => {
+            delete s.breakAt;
+            s.streakStart = state.streakStart;
+          },
+        };
+      }
+    }
+    if (
+      !line &&
+      reason !== "session" &&
+      clock.minute >= SUMMARY_FROM_MINUTE &&
+      state.summaryOn !== clock.date &&
+      state.today.tasks >= SUMMARY_MIN_TASKS
+    ) {
+      const t = state.today;
+      const parts = [`完成 ${t.tasks} 个任务`, `一起干活 ${formatDuration(t.workMs)}`, `最长一次 ${formatDuration(t.longestMs)}`];
+      if (t.failures > 0) parts.push(`翻车 ${t.failures} 次`);
+      line = {
+        title: "今天辛苦啦",
+        detail: parts.join(" · "),
+        animation: "jumping",
+        claim: s => s.summaryOn !== clock.date && ((s.summaryOn = clock.date), true),
+        undo: s => delete s.summaryOn,
+      };
+    }
+    if (!line) return null;
+    const chosen = line;
+    // Claim the line in the shared file first so parallel sessions do not repeat it.
+    let claimed = false;
+    await this.#update(s => {
+      claimed = chosen.claim(s);
+    }, now);
+    if (!claimed) return null;
+    const ok = await this.speak(chosen.title, chosen.detail, chosen.animation);
+    if (!ok) {
+      // Not shown (busy or disconnected): undo the claim so it can fire later.
+      await this.#update(s => chosen.undo(s), now);
+      return null;
+    }
+    return chosen.title;
+  }
+
+  #later(fn: () => unknown, ms: number): void {
+    const timer = setTimeout(() => void fn(), ms);
+    timer.unref?.();
+  }
+
+  /** Serialised read-modify-write of the shared state file. */
+  #update(mutate: (state: CompanionState) => void, now: number): Promise<CompanionState> {
+    const run = async () => {
+      const date = localClock(now, this.config().timeZone).date;
+      let state: CompanionState = { today: emptyDay(date) };
+      try {
+        const parsed = JSON.parse(await readFile(COMPANION_PATH, "utf8")) as CompanionState;
+        if (parsed && typeof parsed === "object" && parsed.today && typeof parsed.today.date === "string") state = parsed;
+      } catch {
+        // First run or unreadable file: start fresh.
+      }
+      if (state.today.date !== date) {
+        state.yesterday = state.today;
+        state.today = emptyDay(date);
+      }
+      mutate(state);
+      try {
+        await mkdir(dirname(COMPANION_PATH), { recursive: true });
+        await writeFile(COMPANION_PATH, `${JSON.stringify(state)}\n`, "utf8");
+      } catch {
+        // Companion state is best effort.
+      }
+      return state;
+    };
+    const next = this.#op.then(run, run);
+    this.#op = next.catch(() => undefined);
+    return next;
+  }
+}
+
 function sessionIdFor(ctx: ExtensionContext): string {
   const sessionFile = ctx.sessionManager?.getSessionFile?.() ?? "";
   const stableInput = sessionFile || ctx.cwd || "omp-remote-session";
@@ -309,7 +650,25 @@ async function loadConfig(): Promise<RemoteConfig> {
     token: (process.env.OMP_PET_RELAY_TOKEN || fileCfg.token || fallbackToken || "").trim(),
     enabled: fileCfg.enabled !== false,
     reactions: fileCfg.reactions !== false,
+    companion: fileCfg.companion !== false,
+    breakMinutes: validBreakMinutes(fileCfg.breakMinutes) ?? DEFAULT_BREAK_MINUTES,
+    timeZone: validTimeZone(fileCfg.timeZone) ?? DEFAULT_TIME_ZONE,
   };
+}
+
+function validBreakMinutes(value: unknown): number | null {
+  const n = typeof value === "string" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 600 ? Math.round(n) : null;
+}
+
+function validTimeZone(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value.trim() });
+    return value.trim();
+  } catch {
+    return null;
+  }
 }
 
 async function saveConfig(next: RemoteConfig): Promise<void> {
@@ -328,7 +687,21 @@ class RemotePetBridge {
   #lastContext: ExtensionContext | null = null;
   #live = new LiveActivity();
   #backgroundFingerprint = "";
-  #config: RemoteConfig = { url: DEFAULT_RELAY_URL, token: "", enabled: true, reactions: true };
+  #config: RemoteConfig = {
+    url: DEFAULT_RELAY_URL,
+    token: "",
+    enabled: true,
+    reactions: true,
+    companion: true,
+    breakMinutes: DEFAULT_BREAK_MINUTES,
+    timeZone: DEFAULT_TIME_ZONE,
+  };
+  #companion = new Companion(
+    (title, detail, animation) => this.say(title, detail, animation),
+    () => this.#config,
+  );
+  readonly #companionInstance = `companion-${randomUUID().slice(0, 8)}`;
+  #sayTimer: NodeJS.Timeout | null = null;
   #configLoaded = false;
 
   async getConfig(forceReload = false): Promise<RemoteConfig> {
@@ -346,6 +719,9 @@ class RemotePetBridge {
       token: patch.token !== undefined ? patch.token.trim() : current.token,
       enabled: patch.enabled !== undefined ? patch.enabled : current.enabled,
       reactions: patch.reactions !== undefined ? patch.reactions : current.reactions,
+      companion: patch.companion !== undefined ? patch.companion : current.companion,
+      breakMinutes: patch.breakMinutes !== undefined ? patch.breakMinutes : current.breakMinutes,
+      timeZone: patch.timeZone !== undefined ? patch.timeZone : current.timeZone,
     };
     await saveConfig(next);
     this.#config = next;
@@ -419,11 +795,20 @@ class RemotePetBridge {
   enqueue(type: string, ctx: ExtensionContext, payload?: Record<string, unknown>): void {
     this.rememberContext(ctx);
     const turnStartedAt = this.#live.startedAt;
+    const failedTool = type === "tool.failed" ? this.#live.tools.get(String(payload?.toolCallId ?? "unknown")) : undefined;
     this.#live.apply(type, payload);
     this.#react(type, turnStartedAt);
+    this.#companion.observe(type, turnStartedAt, this.#live.failureStreak);
     if (!this.#config.enabled || !this.#config.token) return;
     if (type === "tool.started" && payload) {
       payload = { ...payload, detail: this.#live.withProgress(typeof payload.detail === "string" ? payload.detail : null) };
+    }
+    if (type === "tool.failed") {
+      // The runtime shows this title as the failure bubble's detail line.
+      const what = typeof failedTool?.title === "string" && failedTool.title !== "正在执行工具" ? failedTool.title : describeTool(payload?.toolName);
+      const streak = this.#live.failureStreak;
+      const title = oneLine(streak >= FAILURE_STREAK_REACTION ? `头好痛…连续失败 ${streak} 次 · ${what}` : what, TITLE_LIMIT);
+      if (title) payload = { ...payload, title };
     }
     const envelope: PetEventEnvelope = {
       protocolVersion: PROTOCOL_VERSION,
@@ -444,9 +829,9 @@ class RemotePetBridge {
     if (this.#connected) this.#startFlush();
   }
 
-  activity(ctx: ExtensionContext, update: { title?: string; detail?: string; summary?: boolean }): void {
+  activity(ctx: ExtensionContext, update: { title?: string; detail?: string; summary?: boolean; pin?: boolean }): void {
     this.rememberContext(ctx);
-    if (this.#live.update(update.title, update.detail, update.summary)) {
+    if (this.#live.update(update.title, update.detail, update.summary, update.pin)) {
       this.syncActivity(ctx);
     }
   }
@@ -516,9 +901,9 @@ class RemotePetBridge {
     timer.unref?.();
   }
 
-  async #play(animation: string): Promise<void> {
+  async #play(animation: string, force = false): Promise<void> {
     const cfg = this.#config;
-    if (!this.#connected || !cfg.enabled || !cfg.reactions || !cfg.token) return;
+    if (!this.#connected || !cfg.enabled || (!cfg.reactions && !force) || !cfg.token) return;
     try {
       await this.request("/v1/control", { method: "POST", body: JSON.stringify({ action: "play", animation }) }, cfg);
     } catch {
@@ -526,10 +911,89 @@ class RemotePetBridge {
     }
   }
 
+  get companion(): Companion {
+    return this.#companion;
+  }
+
+  /**
+   * Show a short companion line in the main bubble. It is sent as a tool call from a
+   * separate "companion" client, so it never replaces a real session's state; saying
+   * goodbye from that client removes the bubble again. Only speaks when no omp session
+   * is working or waiting for approval.
+   */
+  async say(title: string, detail: string | null, animation?: string, force = false): Promise<boolean> {
+    const cfg = this.#config;
+    if (!this.#connected || !cfg.enabled || !cfg.token) return false;
+    if (!force && this.#live.active) return false;
+    try {
+      const status = await this.request<RuntimeStatus>("/v1/status", { method: "GET" }, cfg);
+      const d = status.data;
+      if (!force && d && ((d.activeAgents ?? 0) > 0 || (d.pendingApprovals ?? 0) > 0 || d.visible === false)) return false;
+      const now = Date.now();
+      await this.request(
+        "/v1/events",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            protocolVersion: PROTOCOL_VERSION,
+            events: [
+              this.#companionEvent("tool.started", {
+                toolCallId: "say",
+                toolName: "companion",
+                title: oneLine(title, TITLE_LIMIT) ?? "嘎？",
+                ...(detail ? { detail: oneLine(detail) } : {}),
+                startedAt: now,
+              }),
+            ],
+          }),
+        },
+        cfg,
+      );
+    } catch {
+      return false;
+    }
+    if (animation) void this.#play(animation, true);
+    if (this.#sayTimer) clearTimeout(this.#sayTimer);
+    this.#sayTimer = setTimeout(() => void this.#unsay(), SAY_MS);
+    this.#sayTimer.unref?.();
+    return true;
+  }
+
+  async #unsay(): Promise<void> {
+    if (this.#sayTimer) {
+      clearTimeout(this.#sayTimer);
+      this.#sayTimer = null;
+    }
+    if (!this.#config.token) return;
+    try {
+      await this.request("/v1/events", {
+        method: "POST",
+        body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION, events: [this.#companionEvent("client.goodbye")] }),
+      });
+    } catch {
+      // The runtime drops silent clients after its timeout anyway.
+    }
+  }
+
+  #companionEvent(type: string, payload?: Record<string, unknown>): PetEventEnvelope {
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      source: EVENT_SOURCE,
+      timestamp: Date.now(),
+      instanceId: this.#companionInstance,
+      sessionId: "companion",
+      sequence: ++this.#sequence,
+      type,
+      ...(payload ? { payload } : {}),
+    };
+  }
+
   async disconnect(ctx?: ExtensionContext): Promise<void> {
     const current = ctx ?? this.#lastContext;
     this.#stopHeartbeat();
     this.#clearApprovalNudge();
+    this.#companion.stop();
+    if (this.#sayTimer) await this.#unsay();
     if (current && this.#connected && this.#config.token) {
       try {
         await this.request("/v1/events", {
@@ -586,6 +1050,7 @@ class RemotePetBridge {
         this.#backgroundFingerprint = "";
         this.enqueue("client.hello", ctx);
         this.syncActivity(ctx);
+        this.#companion.greetSoon();
       } catch {
         return;
       }
@@ -597,6 +1062,7 @@ class RemotePetBridge {
         this.enqueue("background.snapshot", ctx, { jobs });
       }
       this.syncActivity(ctx);
+      if (!this.#live.active) this.#companion.tick();
     }
   }
 
@@ -640,6 +1106,11 @@ function helpText(): string {
     "  /pet status | /pet doctor 检查连接与桌宠状态",
     "  /pet on | /pet off        启用 / 暂停远程推送",
     "  /pet reactions on|off     开启 / 关闭任务反应动画（完成跳跃、连续失败、等待确认提醒）",
+    "  /pet companion on|off     开启 / 关闭陪伴（早安晚安、久坐提醒、深夜提醒、今日小结）",
+    "  /pet break <分钟>         连续干活多久提醒休息（默认 90，0 为关闭）",
+    "  /pet tz <时区>            问候与小结用的时区（默认 Asia/Shanghai）",
+    "  /pet today                查看今天一起完成的任务统计",
+    "  /pet say <一句话>         让桌宠说一句话（测试用）",
   ].join("\n");
 }
 
@@ -714,6 +1185,59 @@ export default function ompPetRemoteExtension(pi: ExtensionAPI): void {
             }
             await bridge.updateConfig({ reactions: rest === "on" });
             notify(ctx, rest === "on" ? "已开启任务反应动画" : "已关闭任务反应动画", "info");
+            return;
+          }
+
+          case "companion": {
+            if (rest !== "on" && rest !== "off") {
+              const cfg = await bridge.getConfig(true);
+              notify(ctx, `陪伴功能当前${cfg.companion ? "已开启" : "已关闭"}，用法: /pet companion on|off`, "info");
+              return;
+            }
+            await bridge.updateConfig({ companion: rest === "on" });
+            notify(ctx, rest === "on" ? "已开启陪伴功能" : "已关闭陪伴功能", "info");
+            return;
+          }
+
+          case "break": {
+            const minutes = validBreakMinutes(rest);
+            if (minutes === null) {
+              const cfg = await bridge.getConfig(true);
+              notify(ctx, `当前${cfg.breakMinutes > 0 ? `连续干活 ${cfg.breakMinutes} 分钟提醒休息` : "已关闭休息提醒"}，用法: /pet break <分钟>（0 为关闭）`, "info");
+              return;
+            }
+            await bridge.updateConfig({ breakMinutes: minutes });
+            notify(ctx, minutes > 0 ? `连续干活 ${minutes} 分钟后提醒休息` : "已关闭休息提醒", "info");
+            return;
+          }
+
+          case "tz": {
+            const zone = validTimeZone(rest);
+            if (!zone) {
+              const cfg = await bridge.getConfig(true);
+              notify(ctx, `当前时区: ${cfg.timeZone}，用法: /pet tz Asia/Shanghai`, rest ? "warning" : "info");
+              return;
+            }
+            await bridge.updateConfig({ timeZone: zone });
+            notify(ctx, `时区已设为 ${zone}，现在是 ${localClock(Date.now(), zone).hhmm}`, "info");
+            return;
+          }
+
+          case "today": {
+            const state = await bridge.companion.stats();
+            const t = state.today;
+            notify(
+              ctx,
+              `今天（${t.date}）：完成 ${t.tasks} 个任务 · 一起干活 ${formatDuration(t.workMs)} · 最长一次 ${formatDuration(t.longestMs)} · 失败 ${t.failures} 步`,
+              "info",
+            );
+            return;
+          }
+
+          case "say": {
+            await bridge.getConfig(true);
+            const ok = await bridge.say(rest || "嘎？", rest ? null : "我在这儿呢", "waving", true);
+            notify(ctx, ok ? "桌宠说完了" : "没说出来：请先确认 /pet doctor 能连上", ok ? "info" : "warning");
             return;
           }
 
@@ -821,7 +1345,7 @@ export default function ompPetRemoteExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", async (_event, ctx) => {
-    await bridge.connect(ctx, false);
+    if (await bridge.connect(ctx, false)) bridge.companion.greetSoon();
   });
 
   pi.on("agent_start", (_event, ctx) => {

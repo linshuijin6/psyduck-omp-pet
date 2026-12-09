@@ -13,7 +13,7 @@ import path from "node:path";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "omp-pet-selftest-"));
 fs.mkdirSync(path.join(home, ".omp"));
-fs.writeFileSync(path.join(home, ".omp", "omp-pet-remote.json"), JSON.stringify({ url: "http://relay.test", token: "t".repeat(32), enabled: true }));
+fs.writeFileSync(path.join(home, ".omp", "omp-pet-remote.json"), JSON.stringify({ url: "http://relay.test", token: "t".repeat(32), enabled: true, companion: false }));
 process.env.HOME = home;
 delete process.env.OMP_PET_RELAY_URL;
 delete process.env.OMP_PET_RELAY_TOKEN;
@@ -26,8 +26,11 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 const handlers = new Map();
-const pi = { setLabel() {}, registerCommand() {}, on: (name, fn) => handlers.set(name, fn) };
-const ctx = { cwd: "/work", isIdle: () => false, sessionManager: { getSessionFile: () => "/s.jsonl" }, ui: { notify() {} } };
+const commands = new Map();
+const notes = [];
+const pi = { setLabel() {}, registerCommand: (name, def) => commands.set(name, def.handler), on: (name, fn) => handlers.set(name, fn) };
+const ctx = { cwd: "/work", isIdle: () => false, sessionManager: { getSessionFile: () => "/s.jsonl" }, ui: { notify: text => notes.push(text) } };
+const pet = async args => commands.get("pet")(args, ctx);
 const fire = async (name, event = {}) => handlers.get(name)(event, ctx);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -41,7 +44,7 @@ await fire("session_start");
 await fire("agent_start");
 await fire("tool_execution_start", { toolCallId: "a", toolName: "read", args: { i: "Read config" } });
 await fire("tool_execution_end", { toolCallId: "a", toolName: "read", isError: false });
-await fire("tool_execution_start", { toolCallId: "b", toolName: "bash", args: { i: "Run tests" } });
+await fire("tool_execution_start", { toolCallId: "b", toolName: "bash", args: { i: "Run tests", command: "cd repo && pytest -q" } });
 await fire("tool_execution_end", { toolCallId: "b", toolName: "bash", isError: true });
 await fire("tool_execution_start", { toolCallId: "c", toolName: "bash", args: { i: "Run tests again" } });
 await fire("tool_execution_end", { toolCallId: "c", toolName: "bash", isError: true });
@@ -49,15 +52,19 @@ await sleep(600);
 
 const started = events().filter(e => e.type === "tool.started");
 assert.equal(started.length, 3);
-assert.equal(started[0].payload.detail, "第 1 步 · read");
-assert.equal(started[2].payload.detail, "第 3 步 · 失败 1 · 已运行命令");
+assert.equal(started[0].payload.detail, "第 1 步 · 在读文件");
+assert.equal(started[1].payload.detail, "第 2 步 · 在跑测试", "test commands are described in plain words");
+assert.equal(started[2].payload.detail, "第 3 步 · 失败 1 · 在跑命令");
+const failed = events().filter(e => e.type === "tool.failed");
+assert.equal(failed[0].payload.title, "Run tests", "a single failure names the step");
+assert.equal(failed[1].payload.title, "头好痛…连续失败 2 次 · Run tests again", "a failure streak says so");
 assert.deepEqual(plays(), ["failed"], "two failures in a row play 'failed' once");
 
 await fire("agent_end", { willContinue: true });
 await fire("agent_start");
 await fire("tool_execution_start", { toolCallId: "d", toolName: "edit", args: { i: "Fix" } });
 await sleep(50);
-assert.equal(events().filter(e => e.type === "tool.started").at(-1).payload.detail, "第 4 步 · 失败 2 · edit", "continuation keeps counters");
+assert.equal(events().filter(e => e.type === "tool.started").at(-1).payload.detail, "第 4 步 · 失败 2 · 在改代码", "continuation keeps counters");
 await fire("tool_execution_end", { toolCallId: "d", toolName: "edit", isError: false });
 await sleep(50);
 const snap = events().filter(e => e.type === "client.snapshot").at(-1);
@@ -69,8 +76,43 @@ assert.deepEqual(plays(), ["failed", "jumping"], "completion plays 'jumping'");
 await fire("agent_start");
 await fire("tool_execution_start", { toolCallId: "e", toolName: "read", args: {} });
 await sleep(50);
-assert.equal(events().filter(e => e.type === "tool.started").at(-1).payload.detail, "第 1 步 · read", "new turn resets counters");
+assert.equal(events().filter(e => e.type === "tool.started").at(-1).payload.detail, "第 1 步 · 在读文件", "new turn resets counters");
+
+// Plain-language helpers.
+assert.equal(mod.describeTool("wait"), "在等子代理回来");
+assert.equal(mod.describeTool("bash", { command: "npm install" }), "在装依赖");
+assert.equal(mod.describeTool("bash", { command: "git push origin main" }), "在弄 Git");
+assert.equal(mod.describeTool("mystery_tool"), "在用 mystery_tool");
+assert.equal(mod.formatDuration(100 * 60_000), "1 小时 40 分");
+assert.equal(mod.formatDuration(23 * 60_000), "23 分钟");
+assert.deepEqual(mod.localClock(Date.UTC(2026, 11, 8, 16, 5), "Asia/Shanghai"), { date: "2026-12-09", minute: 5, hhmm: "0:05" });
+
+// Companion: greet once per day from a separate client, then leave.
+await fire("tool_execution_end", { toolCallId: "e", toolName: "read", isError: false });
+await fire("agent_end", { willContinue: false });
+ctx.isIdle = () => true;
+await sleep(500);
+await pet("companion on");
+const companionEvents = () => events().filter(e => e.instanceId.startsWith("companion-"));
+await fire("session_start");
+await sleep(1800);
+const hello = companionEvents().filter(e => e.type === "tool.started");
+assert.equal(hello.length, 1, "greets on the first session of the day");
+assert.match(hello[0].payload.title, /今天第一次见面|这么晚/);
+assert.equal(plays().at(-1), "waving", "greeting waves");
+assert.ok(!events().some(e => e.type === "client.snapshot" && e.instanceId.startsWith("companion-")), "companion never snapshots");
+await fire("session_start");
+await sleep(1800);
+assert.equal(companionEvents().filter(e => e.type === "tool.started").length, 1, "greets only once per day");
+await pet("say 你好呀");
+assert.equal(companionEvents().filter(e => e.type === "tool.started").at(-1).payload.title, "你好呀");
+await pet("today");
+assert.match(notes.at(-1), /完成 2 个任务/, "today counts completed tasks");
+await pet("break 0");
+await pet("tz Not/AZone");
+assert.match(notes.at(-1), /当前时区: Asia\/Shanghai/);
 
 await fire("session_shutdown");
+assert.equal(companionEvents().at(-1).type, "client.goodbye", "shutdown removes the companion bubble");
 fs.rmSync(home, { recursive: true, force: true });
-console.log("OK: progress details and reaction animations behave as expected.");
+console.log("OK: progress details, reactions and companion lines behave as expected.");
