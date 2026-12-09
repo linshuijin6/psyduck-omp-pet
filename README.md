@@ -19,11 +19,11 @@
 | `ui-patch/apply-custom-ui.ps1` | `~/.omp/omp-pet-packs/psyduck-src/apply-custom-ui.ps1` | 从原厂 `omp-pet-runtime.exe` 生成自定义 UI 补丁并原子切换槽位 |
 | `ui-patch/restore-factory-ui.ps1` | `~/.omp/omp-pet-packs/psyduck-src/restore-factory-ui.ps1` | 一键回滚至原厂槽位 `e8f33de1d566` |
 | `ui-patch/verify-patch-budget.mjs` | *(仅仓库校验用)* | 离线 Node.js 校验器：验证所有 JS 替换命中、语法合法与 Brotli 体积预算 |
-| `skin/skin.css`、`skin/skin.js` | `~/.omp/omp-pet/skin/` | **皮肤（无字节预算）**：UI 补丁启动时从本机中继 `http://127.0.0.1:18923/skin/` 读取并加载。新气泡样式、完成胶囊、鸭黄主题、摸头/戳头痛、完成撒花都在这里。改完用 `deploy-to-local.ps1` 同步，脚本会自动重启桌宠窗口生效；文件缺失时桌宠保持补丁原样 |
+| `skin/skin.css`、`skin/skin.js` | `~/.omp/omp-pet/skin/` | **皮肤（无字节预算）**：UI 补丁启动时从本机中继 `http://127.0.0.1:18923/skin/` 读取并加载。包含新气泡与进度小段（第 N 步 / 失败胶囊）、完成胶囊、子代理一行看全（圆点 + 最久计时 + 番茄专注高亮）、鸭黄主题、摸头/戳头痛、亲密度（Lv1–Lv5 解锁台词/跳跃/爱心/空闲贴心话与两列紧凑菜单）。改完用 `deploy-to-local.ps1` 同步，脚本会自动重启桌宠窗口生效；文件缺失时桌宠保持补丁原样 |
 | `relay/*.ps1` | `~/.omp/omp-pet-relay/*.ps1` | 中继服务、保活守护与启停脚本（部署时保留本地 `relay-token.txt`） |
 | `pets/psyduck-xmas/` | 同 `pets/<id>/` | 圣诞版可达鸭（每帧戴圣诞帽），由 `renderer/generate-xmas-hat.py` 从 `pets/psyduck` 生成；远程扩展在 12/20 到 12/26 自动换上、过后换回（`/pet seasonal on/off`） |
 | `renderer/` | `~/.omp/omp-pet-packs/` | 精灵图渲染 HTML、生成脚本与预览图 |
-| `extension-remote/omp-pet-remote.ts` | 远程 `vscode-3014:~/.omp/agent/extensions/omp-pet-remote.ts` | **实际在用的远程扩展**：经 SSH 反向隧道把 omp 事件推给 Windows relay；进度文案（第 N 步 · 在跑测试 · 失败 M，工具名翻成大白话）、反应动画（完成跳跃、连续失败、等待确认提醒）和陪伴（早安晚安、久坐提醒、深夜提醒、今日小结，状态存在远程 `~/.omp/omp-pet-companion.json`，用 `/pet companion|break|tz|today|say` 调整）都在这里。改完运行 `node --experimental-strip-types extension-remote/selftest.mjs` 自测，部署后重启 omp 会话生效 |
+| `extension-remote/omp-pet-remote.ts` | 远程 `vscode-3014:~/.omp/agent/extensions/omp-pet-remote.ts` | **实际在用的远程扩展**：经 SSH 反向隧道把 omp 事件推给 Windows relay；进度文案（第 N 步 · 在跑测试 · 失败 M，工具名翻成大白话）、反应动画（完成跳跃、连续失败、等待确认提醒）、番茄专注（`/pet focus [分钟|stop]`，自动衔接 5 分钟休息并记入今日专注时长）和陪伴（早安晚安、久坐提醒、深夜提醒、今日小结，状态存在远程 `~/.omp/omp-pet-companion.json`，用 `/pet companion|break|tz|today|say|focus` 调整）都在这里。改完运行 `node --experimental-strip-types extension-remote/selftest.mjs` 自测，部署后重启 omp 会话生效 |
 | `extension/` | `~/.omp/agent/extensions/omp-pet/` *(只读参考)* | 上游 OMP `/pet` 扩展源码与 `ANIMATION_TIMING.md` 帧时序规范 |
 | `docs/factory-runtime-reference/` | *(从原厂 exe 解压的只读参考)* | 原厂 `orig-style.css` / `orig-main.js`，供修改 UI 补丁时精确对照 |
 | `docs/idle-roaming-agent-prompt.md` | *(设计规范)* | 空闲自主巡游状态机规范 |
