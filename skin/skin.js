@@ -274,4 +274,97 @@
     new MutationObserver(syncSteps).observe(detail, { childList: true, characterData: true, subtree: true });
     syncSteps();
   }
+
+  /* ---------- subagent one-line summary (Task C) ---------- */
+  const bgToggle = $("#background-toggle");
+  const bgList = $("#background-bubbles");
+  const bgCount = $("#background-count");
+  if (bgToggle && bgList) {
+    const bgHeader = bgToggle.querySelector("header");
+    const bgHeading = bgToggle.querySelector(".group-heading");
+    const bgStrong = bgToggle.querySelector(".group-heading strong");
+    const bgChevron = bgToggle.querySelector(".bubble-chevron");
+
+    const dotsEl = document.createElement("span");
+    dotsEl.className = "sk-dots";
+    dotsEl.setAttribute("aria-hidden", "true");
+    if (bgHeading) bgHeading.append(dotsEl);
+
+    const maxTimeEl = document.createElement("span");
+    maxTimeEl.className = "sk-max-time";
+    maxTimeEl.hidden = true;
+    if (bgHeader) {
+      if (bgChevron) bgHeader.insertBefore(maxTimeEl, bgChevron);
+      else bgHeader.append(maxTimeEl);
+    }
+
+    const parseElapsedSec = text => {
+      const s = (text || "").trim();
+      if (!/^\d+(?::\d{2}){1,2}$/.test(s)) return -1;
+      const parts = s.split(":").map(Number);
+      return parts.reduce((acc, v) => acc * 60 + v, 0);
+    };
+
+    let lastDotSig = "";
+    const syncSubagents = () => {
+      const cards = [...bgList.children].filter(el => el.classList && el.classList.contains("background-bubble"));
+      const fallbackN = bgCount ? parseInt(bgCount.textContent || "0", 10) || 0 : 0;
+      const count = cards.length > 0 ? cards.length : fallbackN;
+
+      if (bgStrong && count > 0) {
+        const label = `${count} 个子代理在帮忙`;
+        if (bgStrong.textContent !== label) bgStrong.textContent = label;
+      }
+
+      const focusFlags = [];
+      let bestSec = -1;
+      let bestText = "";
+      for (const card of cards) {
+        const st = card.querySelector("strong");
+        const isFocus = !!(st && (st.textContent || "").trim().startsWith("🍅"));
+        card.classList.toggle("sk-focus", isFocus);
+        focusFlags.push(isFocus ? "1" : "0");
+        const tm = card.querySelector("time");
+        if (tm && !tm.hidden) {
+          const tText = (tm.textContent || "").trim();
+          const sec = parseElapsedSec(tText);
+          if (sec > bestSec) {
+            bestSec = sec;
+            bestText = tText;
+          }
+        }
+      }
+
+      const dotSig = `${count}:${focusFlags.slice(0, 6).join("")}`;
+      if (dotSig !== lastDotSig) {
+        dotsEl.replaceChildren();
+        const shown = Math.min(count, 6);
+        for (let i = 0; i < shown; i++) {
+          const d = document.createElement("span");
+          d.className = focusFlags[i] === "1" ? "sk-dot focus" : "sk-dot";
+          d.style.animationDelay = `${i * 180}ms`;
+          dotsEl.append(d);
+        }
+        if (count > 6) {
+          const more = document.createElement("span");
+          more.className = "sk-dots-more";
+          more.textContent = `+${count - 6}`;
+          dotsEl.append(more);
+        }
+        lastDotSig = dotSig;
+      }
+
+      if (bestSec >= 0 && bestText) {
+        maxTimeEl.textContent = `最久 ${bestText}`;
+        maxTimeEl.hidden = false;
+      } else {
+        maxTimeEl.hidden = true;
+      }
+    };
+
+    new MutationObserver(syncSubagents).observe(bgList, { childList: true, subtree: true, characterData: true });
+    if (bgCount) new MutationObserver(syncSubagents).observe(bgCount, { childList: true, characterData: true, subtree: true });
+    setInterval(syncSubagents, 1000);
+    syncSubagents();
+  }
 })();
