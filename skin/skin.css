@@ -9,11 +9,12 @@
   --sk-ink: #f6f7fb;
   --sk-sub: #aeb7c8;
   --sk-chip: rgb(255 255 255 / 8%);
-  --sk-edge: rgb(255 255 255 / 7%);
+  --sk-edge: rgb(148 163 184 / 28%);
   --sk-shadow: 0 6px 18px rgb(15 23 42 / 30%);
   --sk-say: #ffffff;
   --sk-say-ink: #2a2116;
   --sk-say-sub: #8a7453;
+  --sk-say-edge: rgb(180 154 112 / 38%);
 }
 body.warm {
   --sk-bg1: #fffaf0;
@@ -21,7 +22,7 @@ body.warm {
   --sk-ink: #3b2c12;
   --sk-sub: #7a6440;
   --sk-chip: #f5e3b0;
-  --sk-edge: #f3d27a;
+  --sk-edge: rgb(214 166 64 / 58%);
   --sk-shadow: 0 6px 18px rgb(161 119 32 / 22%);
 }
 body.warm .activity-bubble[data-kind=info],
@@ -43,8 +44,8 @@ body.warm .activity-bubble[data-kind=error] { --bubble-accent: #dc3c3c; }
   border-radius: 14px;
   background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg2));
   color: var(--sk-ink);
-  box-shadow: var(--sk-shadow), inset 0 0 0 1px var(--sk-edge);
-  --bubble-outline: transparent;
+  box-shadow: var(--sk-shadow);
+  --bubble-outline: var(--sk-edge);
 }
 #bubble header { display: contents; }
 #bubble header::before {
@@ -79,22 +80,35 @@ body.warm .activity-bubble[data-kind=error] { --bubble-accent: #dc3c3c; }
 #bubble .bubble-meta { grid-area: de; margin-top: 1px; }
 #bubble-detail { color: var(--sk-sub); }
 
-/* speech tail pointing at the duck (replaces the old left accent bar) */
+/* speech tail pointing at the duck (sits above z-index:1 .bubble-outline to hide the border seam) */
 #bubble::before {
   content: "";
   position: absolute;
+  z-index: 2;
   left: -5px;
   right: auto;
-  top: calc(50% - 6px);
+  top: calc(50% - 5px);
   bottom: auto;
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 0 0 0 2px;
+  border: 0 solid var(--bubble-outline);
+  border-left-width: 1px;
+  border-bottom-width: 1px;
   background: color-mix(in srgb, var(--sk-bg1), var(--sk-bg2));
   transform: rotate(45deg);
-  box-shadow: -1px 1px 0 var(--sk-edge);
+  box-shadow: none;
 }
-.fl #bubble::before { left: auto; right: -5px; box-shadow: 1px -1px 0 var(--sk-edge); }
+.fl #bubble::before {
+  left: auto;
+  right: -5px;
+  border-radius: 0 2px 0 0;
+  border-left-width: 0;
+  border-bottom-width: 0;
+  border-right-width: 1px;
+  border-top-width: 1px;
+  box-shadow: none;
+}
 
 /* working shimmer sits on the bottom edge */
 #bubble[data-kind=tool]::after,
@@ -104,7 +118,7 @@ body.warm .activity-bubble[data-kind=error] { --bubble-accent: #dc3c3c; }
 #bubble[data-kind=approval],
 #bubble[data-kind=error],
 #bubble[data-kind=retry] {
-  box-shadow: var(--sk-shadow), inset 0 0 0 1px color-mix(in srgb, var(--bubble-accent) 45%, transparent);
+  --bubble-outline: color-mix(in srgb, var(--bubble-accent) 55%, transparent);
 }
 
 /* ---------- motion ---------- */
@@ -164,7 +178,8 @@ body[data-anim=jumping] #pet { animation: sk-squash .84s cubic-bezier(.3, .7, .4
   padding: 7px 14px 7px 31px;
   border-radius: 99px;
   background: linear-gradient(180deg, #1f5138, #133222);
-  box-shadow: 0 5px 14px rgb(6 64 36 / 28%), inset 0 0 0 1px rgb(52 211 153 / 30%);
+  box-shadow: 0 5px 14px rgb(6 64 36 / 28%);
+  --bubble-outline: rgb(52 211 153 / 45%);
 }
 .fl #bubble[data-kind=completed]:not([hidden]) { align-self: flex-end; }
 #bubble[data-kind=completed] header::before,
@@ -179,6 +194,7 @@ body[data-anim=jumping] #pet { animation: sk-squash .84s cubic-bezier(.3, .7, .4
   width: 16px;
   height: 16px;
   border-radius: 50%;
+  border: 0;
   background: #34d399;
   color: #06281a;
   font: 900 10px/16px "Segoe UI Symbol", sans-serif;
@@ -186,7 +202,7 @@ body[data-anim=jumping] #pet { animation: sk-squash .84s cubic-bezier(.3, .7, .4
   transform: none;
   box-shadow: none;
 }
-body.warm #bubble[data-kind=completed]:not([hidden]) { background: linear-gradient(180deg, #e9fbf1, #d3f5e3); box-shadow: 0 5px 14px rgb(15 159 110 / 18%), inset 0 0 0 1px #9be3c2; }
+body.warm #bubble[data-kind=completed]:not([hidden]) { background: linear-gradient(180deg, #e9fbf1, #d3f5e3); box-shadow: 0 5px 14px rgb(15 159 110 / 18%); --bubble-outline: #7cd9b0; }
 body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
 
 /* ---------- the duck's own lines (companion) ---------- */
@@ -196,23 +212,24 @@ body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
   border-radius: 16px;
   background: var(--sk-say);
   box-shadow: 0 6px 16px rgb(59 42 12 / 22%);
+  --bubble-outline: var(--sk-say-edge);
 }
 #bubble[data-kind=say] header::before,
 #bubble[data-kind=say] time { display: none; }
 #bubble[data-kind=say] #bubble-title { color: var(--sk-say-ink); }
 #bubble[data-kind=say] #bubble-detail { color: var(--sk-say-sub); }
-#bubble[data-kind=say]::before { background: var(--sk-say); box-shadow: none; }
+#bubble[data-kind=say]::before { background: var(--sk-say); }
 
 /* ---------- subagent / background cards ---------- */
 .background-bubble,
 .background-summary {
   border-radius: 10px;
   background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg2));
-  box-shadow: 0 3px 10px rgb(15 23 42 / 18%), inset 0 0 0 1px var(--sk-edge);
-  --bubble-outline: transparent;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 18%);
+  --bubble-outline: var(--sk-edge);
 }
 .background-bubble:hover,
-.background-summary:hover { background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg1)); --bubble-outline: transparent; }
+.background-summary:hover { background: linear-gradient(180deg, var(--sk-bg1), var(--sk-bg1)); --bubble-outline: var(--bubble-accent); }
 .background-bubble strong,
 .background-summary strong { color: var(--sk-ink); }
 .background-bubble p,
@@ -239,12 +256,12 @@ body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
 @keyframes sk-up {
   0% { opacity: 0; transform: translate(0, 14px) scale(.5); }
   18% { opacity: 1; }
-  100% { opacity: 0; transform: translate(var(--dx, 0), -46px) scale(1.15); }
+  100% { opacity: 0; transform: translate(var(--dx, 0), -34px) scale(1.12); }
 }
 @keyframes sk-burst {
   0% { opacity: 0; transform: translate(0, 0) scale(.3) rotate(0); }
   20% { opacity: 1; }
-  100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, -40px)) scale(1) rotate(160deg); }
+  100% { opacity: 0; transform: translate(var(--dx, 0), var(--dy, -30px)) scale(1) rotate(160deg); }
 }
 .sk-say {
   position: absolute;
@@ -253,6 +270,7 @@ body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
   bottom: 96px;
   max-width: 220px;
   padding: 8px 13px;
+  border: 1px solid var(--sk-say-edge);
   border-radius: 16px;
   background: var(--sk-say);
   color: var(--sk-say-ink);
@@ -269,16 +287,19 @@ body.warm #bubble[data-kind=completed] #bubble-title { color: #0b4d34; }
   content: "";
   position: absolute;
   left: -5px;
-  top: calc(50% - 6px);
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
+  top: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  border-radius: 0 0 0 2px;
+  border: 0 solid var(--sk-say-edge);
+  border-left-width: 1px;
+  border-bottom-width: 1px;
   background: var(--sk-say);
   transform: rotate(45deg);
 }
 .sk-say.on { opacity: 1; transform: none; }
 .fl .sk-say { left: auto; right: 206px; transform-origin: 100% 60%; }
-.fl .sk-say::before { left: auto; right: -5px; }
+.fl .sk-say::before { left: auto; right: -5px; border-radius: 0 2px 0 0; border-left-width: 0; border-bottom-width: 0; border-right-width: 1px; border-top-width: 1px; }
 
 @media (prefers-reduced-motion: reduce) {
   #pet, .sk-fx, .sk-say { animation: none !important; transition: none !important; }

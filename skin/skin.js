@@ -63,11 +63,11 @@
       const el = document.createElement("span");
       el.className = "sk-fx" + (cls ? " " + cls : "");
       el.textContent = Array.isArray(chars) ? pick(chars) : chars;
-      el.style.left = `${r.left - a.left + r.width * (0.3 + Math.random() * 0.4)}px`;
-      el.style.top = `${r.top - a.top + r.height * (0.12 + Math.random() * 0.18)}px`;
+      el.style.left = `${r.left - a.left + r.width * (0.28 + Math.random() * 0.44)}px`;
+      el.style.top = `${r.top - a.top + r.height * (0.26 + Math.random() * 0.22)}px`;
       el.style.animationDelay = `${i * 110}ms`;
-      el.style.setProperty("--dx", `${Math.round(Math.random() * 60 - 30)}px`);
-      el.style.setProperty("--dy", `${Math.round(-20 - Math.random() * 40)}px`);
+      el.style.setProperty("--dx", `${Math.round(Math.random() * 44 - 22)}px`);
+      el.style.setProperty("--dy", `${Math.round(-16 - Math.random() * 24)}px`);
       if (cls === "star") el.style.color = pick(["#fbbf24", "#34d399", "#60a5fa", "#f472b6"]);
       app.append(el);
       setTimeout(() => el.remove(), 1700 + i * 110);

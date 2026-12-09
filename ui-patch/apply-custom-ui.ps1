@@ -182,11 +182,17 @@ mustCut(`class He{`, `var Ae;`,
   "slim Window class to the methods the renderer uses");
 mustCut(`var Ae;`, `async function ct(){`, ``, "trim unused window enums");
 
-// (a) Remove speech-tail hit rect under #bubble
+// (a) Side-aware speech-tail hit region for #bubble and .sk-say (Windows SetWindowRgn clips outside hit regions)
+mustReplace(
+  `for(const d of document.querySelectorAll("#pet, #empty, .activity-bubble, .background-stack-layer, #state, #pet-controls")){`,
+  `for(const d of document.querySelectorAll("#pet, #empty, .activity-bubble, .background-stack-layer, #state, #pet-controls, .sk-say.on")){`,
+  "include .sk-say.on in hit regions"
+);
+
 mustReplace(
   `if(c.push(de),d.id==="bubble"){const V=(L.left+L.right)/2,et=ne({left:V-7,right:V+7,top:L.bottom,bottom:L.bottom+8},window.devicePixelRatio);c.push(et)}`,
-  `c.push(de)`,
-  "remove speech-tail hit region"
+  `if(c.push(de),(d.id==="bubble"&&d.dataset.kind!=="completed")||d.classList.contains("sk-say")){const Y=(L.top+L.bottom)/2,et=ne(fl?{left:L.right-2,right:L.right+9,top:Y-9,bottom:Y+9}:{left:L.left-9,right:L.left+2,top:Y-9,bottom:Y+9},window.devicePixelRatio);c.push(et)}`,
+  "side-aware speech-tail hit region"
 );
 
 // (b) Side-by-side horizontal strip window height calculation (flat 224px strip unless many background cards expand)

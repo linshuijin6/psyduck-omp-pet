@@ -286,11 +286,14 @@ public sealed class OmpPetRelayServer
             await WriteSkinResponseAsync(stream, 404, "Not Found", "text/plain; charset=utf-8", new byte[0]);
             return;
         }
-        byte[] body;
+        byte[] body = null;
         try { body = File.ReadAllBytes(file); }
         catch (Exception ex)
         {
             Log("Skin read failed for " + name + ": " + ex.Message);
+        }
+        if (body == null)
+        {
             await WriteSkinResponseAsync(stream, 500, "Internal Server Error", "text/plain; charset=utf-8", new byte[0]);
             return;
         }
